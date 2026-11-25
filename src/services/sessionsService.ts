@@ -154,13 +154,11 @@ export async function fetchParticipants(
 
 export async function joinSession(
   sessionId: string,
-  userId: string,
-  bikeId?: string
+  userId: string
 ): Promise<SessionParticipantRow> {
   const db = requireSupabase();
   const { data, error } = await db.rpc('join_session', {
     p_session_id: sessionId,
-    ...(bikeId ? { p_bike_id: bikeId } : {}),
   });
   if (error) throwSessionError('joinSession', error);
   return data;

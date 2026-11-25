@@ -1,7 +1,6 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createClient } from '@supabase/supabase-js';
-import { randomUUID } from 'node:crypto';
 import { ids, token, sql } from './local-session-db.mjs';
 
 // This suite can delete fixtures. It must never consume EXPO_PUBLIC_* or a cloud URL.
@@ -47,12 +46,10 @@ test('direct insert and historical reactivation cannot bypass exclusivity', asyn
   const C = await create(hostC);
   assert.equal((await db.from('session_participants').insert({ session_id: C.session_id, user_id: guest })).error?.code, '23505');
 });
-test('same-session retries preserve host, status, timestamps and bike', async () => {
+test('same-session retries preserve host, status and timestamps', async () => {
   const firstHost = ok(await join(A, hostA));
   assert.equal(firstHost.role, 'host');
-  const bike = randomUUID();
-  ok(await admin.from('user_bikes').insert({ bike_id: bike, user_id: guest, name: 'test bike' }));
-  ok(await db.rpc('join_session', { p_session_id: A.session_id, p_bike_id: bike }));
+  ok(await join(A));
   ok(await db.rpc('set_participant_status', { p_session_id: A.session_id, p_status: 'riding' }));
   const original = (await rows(guest))[0];
   assert.deepEqual(ok(await join(A)), original);

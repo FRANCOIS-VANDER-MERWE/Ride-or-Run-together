@@ -79,16 +79,6 @@ export type UserStatsRow = {
   updated_at: string;
 }
 
-export type UserBikeRow = {
-  bike_id: string;
-  user_id: string;
-  name: string;
-  bike_type: string | null;
-  is_default: boolean;
-  created_at: string;
-  retired_at: string | null;
-}
-
 export type UserMusicAccountRow = {
   user_id: string;
   provider: MusicProviderId;
@@ -145,7 +135,6 @@ export type RideSessionRow = {
 export type SessionParticipantRow = {
   session_id: string;
   user_id: string;
-  bike_id: string | null;
   role: ParticipantRole;
   status: ParticipantStatus;
   map_color: string | null;
@@ -260,7 +249,6 @@ export type Database = {
     Tables: {
       profiles: TableDef<ProfileRow, 'user_id' | 'username'>;
       user_stats: TableDef<UserStatsRow, 'user_id'>;
-      user_bikes: TableDef<UserBikeRow, 'user_id' | 'name'>;
       user_music_accounts: TableDef<
         UserMusicAccountRow,
         'user_id' | 'provider'
@@ -311,7 +299,7 @@ export type Database = {
     Views: Record<string, never>;
     Functions: {
       create_session: { Args: { p_input: Json }; Returns: RideSessionRow };
-      join_session: { Args: { p_session_id: string; p_bike_id?: string }; Returns: SessionParticipantRow };
+      join_session: { Args: { p_session_id: string }; Returns: SessionParticipantRow };
       set_session_status: { Args: { p_session_id: string; p_status: SessionStatus }; Returns: undefined };
       set_participant_status: { Args: { p_session_id: string; p_status: ParticipantStatus }; Returns: undefined };
       respond_to_session_invite: { Args: { p_invite_id: string; p_response: InviteStatus }; Returns: undefined };

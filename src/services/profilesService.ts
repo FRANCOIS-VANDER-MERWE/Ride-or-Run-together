@@ -1,5 +1,5 @@
 /**
- * Profiles, lifetime stats, bikes, and linked music accounts.
+ * Profiles, lifetime stats, and linked music accounts.
  *
  * Identity model: Supabase Auth owns the account (auth.users). The
  * public.profiles row is keyed by the same uuid (profiles.user_id has
@@ -12,7 +12,6 @@
 import { requireSupabase } from './supabaseClient';
 import type {
   ProfileRow,
-  UserBikeRow,
   UserMusicAccountRow,
   UserStatsRow,
 } from './database.types';
@@ -124,47 +123,6 @@ export async function fetchMyStats(userId: string): Promise<UserStatsRow | null>
     .maybeSingle();
   if (error) throw new Error(`[Supabase] fetchMyStats: ${error.message}`);
   return data;
-}
-
-export async function fetchMyBikes(userId: string): Promise<UserBikeRow[]> {
-  const db = requireSupabase();
-  const { data, error } = await db
-    .from('user_bikes')
-    .select('*')
-    .eq('user_id', userId)
-    .is('retired_at', null)
-    .order('is_default', { ascending: false })
-    .order('created_at', { ascending: true });
-  if (error) throw new Error(`[Supabase] fetchMyBikes: ${error.message}`);
-  return data ?? [];
-}
-
-export async function addBike(
-  userId: string,
-  input: { name: string; bikeType?: string; isDefault?: boolean }
-): Promise<UserBikeRow> {
-  const db = requireSupabase();
-  const { data, error } = await db
-    .from('user_bikes')
-    .insert({
-      user_id: userId,
-      name: input.name,
-      bike_type: input.bikeType ?? null,
-      is_default: input.isDefault ?? false,
-    })
-    .select('*')
-    .single();
-  if (error) throw new Error(`[Supabase] addBike: ${error.message}`);
-  return data;
-}
-
-export async function retireBike(bikeId: string): Promise<void> {
-  const db = requireSupabase();
-  const { error } = await db
-    .from('user_bikes')
-    .update({ retired_at: new Date().toISOString() })
-    .eq('bike_id', bikeId);
-  if (error) throw new Error(`[Supabase] retireBike: ${error.message}`);
 }
 
 /**
