@@ -122,7 +122,7 @@ export default function AuthScreen({
             </View>
             <Text className="text-[26px] font-extrabold tracking-[2px] text-fog">PACELOCK</Text>
             <Text className="text-[13px] text-muted">
-              Ride or Run Together
+              Group Biking App
             </Text>
           </View>
 
