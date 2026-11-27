@@ -90,7 +90,7 @@ export async function fetchIncomingRequests(
 /** Pending requests I sent that the other person has not answered yet. */
 export async function fetchOutgoingRequests(
   myUserId: string
-): Promise<FriendshipRow[]> {
+): Promise<FriendWithProfile[]> {
   const db = requireSupabase();
   const { data, error } = await db
     .from('friendships')
@@ -101,7 +101,31 @@ export async function fetchOutgoingRequests(
   if (error) {
     throw new Error(`[Supabase] fetchOutgoingRequests: ${error.message}`);
   }
-  return data ?? [];
+  return withProfiles(data ?? [], myUserId);
+}
+
+/**
+ * Withdraws a request I sent. Only deletes a row that is still pending
+ * and was requested by me, so a request the other person accepted in
+ * the meantime is never silently removed as if it were a cancel.
+ * Returns false when there was nothing pending left to cancel.
+ */
+export async function cancelFriendRequest(
+  myUserId: string,
+  otherUserId: string
+): Promise<boolean> {
+  const db = requireSupabase();
+  const pair = orderedPair(myUserId, otherUserId);
+  const { data, error } = await db
+    .from('friendships')
+    .delete()
+    .eq('user_a_id', pair.user_a_id)
+    .eq('user_b_id', pair.user_b_id)
+    .eq('status', 'pending')
+    .eq('requested_by', myUserId)
+    .select('user_a_id');
+  if (error) throw new Error(`[Supabase] cancelFriendRequest: ${error.message}`);
+  return (data ?? []).length > 0;
 }
 
 export async function respondToFriendRequest(

@@ -9,6 +9,9 @@
  *   Accept / Decline. Accepting only adds a friend.
  * - Friends: the people themselves, with Remove (tap twice to confirm;
  *   Alert.alert is a no-op on react-native-web, so the confirm is inline).
+ * - Sent requests: friend requests I sent that are still waiting on a
+ *   reply, with Cancel request. (A declined request is deleted and an
+ *   accepted one moves to Friends, so pending is the only status here.)
  * - Search by username / + Add Friend: find riders and send a friend
  *   request. Results show whether you are already friends, already
  *   asked, or they asked you (then Accept, never a second request).
@@ -38,6 +41,7 @@ import {
 import {
   fetchFriends,
   fetchIncomingRequests,
+  cancelFriendRequest,
   fetchOutgoingRequests,
   removeFriend,
   respondToFriendRequest,
@@ -91,6 +95,17 @@ export function formatWhen(iso: string | null): string | null {
   return `${day} ${time}`;
 }
 
+/** "sent just now" / "sent 5m ago" / "sent 2h ago" / "sent 3d ago". */
+export function formatAgo(iso: string | null, now = Date.now()): string {
+  const mins = iso ? Math.floor((now - Date.parse(iso)) / 60000) : NaN;
+  if (!Number.isFinite(mins)) return 'sent recently';
+  if (mins < 1) return 'sent just now';
+  if (mins < 60) return `sent ${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `sent ${hours}h ago`;
+  return `sent ${Math.floor(hours / 24)}d ago`;
+}
+
 export function formatLastActive(iso: string | null, now = Date.now()): string {
   if (!iso) return 'not active yet';
   const mins = Math.floor((now - Date.parse(iso)) / 60000);
@@ -121,8 +136,8 @@ export default function CrewScreen() {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const busyRef = useRef(false);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
-  // Ids of people I have a pending, unanswered request out to.
-  const [outgoingIds, setOutgoingIds] = useState<ReadonlySet<string>>(new Set());
+  // Friend requests I sent that are still waiting on a reply.
+  const [outgoing, setOutgoing] = useState<FriendWithProfile[]>([]);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<ProfileRow[]>([]);
   const [searching, setSearching] = useState(false);
@@ -151,9 +166,7 @@ export default function CrewScreen() {
       setInvites(details);
       setRequests(req);
       setFriends(fr);
-      setOutgoingIds(
-        new Set(out.map((f) => (f.user_a_id === myId ? f.user_b_id : f.user_a_id)))
-      );
+      setOutgoing(out);
       setLoadError(null);
     } catch (err) {
       if (valid()) setLoadError(err instanceof Error ? err.message : 'Could not load your crew.');
@@ -172,7 +185,7 @@ export default function CrewScreen() {
     setInfo(null);
     setConfirmRemoveId(null);
     setBusyKey(null);
-    setOutgoingIds(new Set());
+    setOutgoing([]);
     ++searchGeneration.current;
     setQuery('');
     setResults([]);
@@ -201,7 +214,7 @@ export default function CrewScreen() {
     };
   }, [myId, refresh]);
 
-  const run = async (key: string, fn: () => Promise<void>, done: string) => {
+  const run = async (key: string, fn: () => Promise<void>, done: string | (() => string)) => {
     if (busyRef.current || !myId) return;
     busyRef.current = true;
     const owner = myId;
@@ -211,7 +224,7 @@ export default function CrewScreen() {
     try {
       await fn();
       if (myIdRef.current !== owner) return;
-      setInfo(done);
+      setInfo(typeof done === 'function' ? done() : done);
     } catch (err) {
       if (myIdRef.current === owner) {
         setError(err instanceof Error ? err.message : 'Something went wrong.');
@@ -304,10 +317,25 @@ export default function CrewScreen() {
       `add:${p.user_id}`,
       async () => {
         await sendFriendRequest(myId!, p.user_id);
-        setOutgoingIds((prev) => new Set(prev).add(p.user_id));
       },
       `Friend request sent to @${p.username}.`
     );
+
+  const cancelRequest = (o: FriendWithProfile, otherId: string) => {
+    const name = o.friend?.username ? `@${o.friend.username}` : 'them';
+    let cancelled = true;
+    return run(
+      `sent:${otherId}`,
+      async () => {
+        cancelled = await cancelFriendRequest(myId!, otherId);
+      },
+      // Read after fn() ran, so the message reflects what actually happened.
+      () =>
+        cancelled
+          ? `Cancelled your friend request to ${name}.`
+          : `${name} already answered your request.`
+    );
+  };
 
   if (!auth.configured) {
     return (
@@ -323,6 +351,9 @@ export default function CrewScreen() {
   const inboxCount = invites.length + requests.length;
   const anyBusy = busyKey !== null;
   const blockedByMembership = membershipLoading || !!membershipError;
+  const otherOf = (f: FriendWithProfile) =>
+    f.friendship.user_a_id === myId ? f.friendship.user_b_id : f.friendship.user_a_id;
+  const outgoingIds = new Set(outgoing.map(otherOf));
   const friendIds = new Set(
     friends.map((f) => (f.friendship.user_a_id === myId ? f.friendship.user_b_id : f.friendship.user_a_id))
   );
@@ -452,6 +483,40 @@ export default function CrewScreen() {
             )}
           </View>
 
+          {/* SENT: my friend requests still waiting on a reply. Only shown when there are some. */}
+          {outgoing.length > 0 && (
+            <View className="rounded-2xl border border-line bg-panel p-5">
+              <Text className="font-mono text-[11px] tracking-[2px] text-muted">
+                SENT · WAITING ON THEM · {outgoing.length}
+              </Text>
+              {outgoing.map((o, i) => {
+                const otherId = otherOf(o);
+                const key = `sent:${otherId}`;
+                return (
+                  <View key={key} className={i > 0 ? 'mt-4 border-t border-line pt-4' : 'mt-3'}>
+                    <Text className="text-[16px] font-bold text-fog">
+                      Friend request — @{o.friend?.username ?? 'unknown rider'}
+                    </Text>
+                    <Text className="mt-0.5 text-[13px] text-muted">
+                      Waiting for a reply · {formatAgo(o.friendship.created_at)}
+                    </Text>
+                    <View className="mt-2 flex-row items-center gap-4">
+                      <Pressable
+                        disabled={anyBusy}
+                        onPress={() => void cancelRequest(o, otherId)}
+                        className={anyBusy ? 'opacity-40' : ''}
+                      >
+                        <Text className="text-[15px] font-bold text-danger">
+                          {busyKey === key ? 'Cancelling…' : 'Cancel request'}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          )}
+
           {/* SEARCH BY USERNAME */}
           <View className="gap-2">
             <TextInput
@@ -568,9 +633,6 @@ export default function CrewScreen() {
           >
             <Text className="text-[16px] font-semibold text-fog">+ Add Friend</Text>
           </Pressable>
-          <Text className="text-[12px] text-muted">
-            Session invites go to friends — no invite-by-username.
-          </Text>
         </>
       )}
     </ScrollView>

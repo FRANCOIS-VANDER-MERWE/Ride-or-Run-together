@@ -19,6 +19,7 @@ const m = vi.hoisted(() => ({
   outgoing: vi.fn(),
   send: vi.fn(),
   search: vi.fn(),
+  cancel: vi.fn(),
 }));
 vi.mock('../../auth/AuthProvider', () => ({ useAuth: () => ({ configured: true, user: { id: 'me' } }) }));
 vi.mock('../../session/ActiveSessionContext', () => ({
@@ -37,6 +38,7 @@ vi.mock('../../services/friendsService', () => ({
   removeFriend: (...x: unknown[]) => m.remove(...x),
   fetchOutgoingRequests: (...x: unknown[]) => m.outgoing(...x),
   sendFriendRequest: (...x: unknown[]) => m.send(...x),
+  cancelFriendRequest: (...x: unknown[]) => m.cancel(...x),
 }));
 vi.mock('../../services/profilesService', () => ({
   fetchProfile: (...x: unknown[]) => m.profile(...x),
@@ -45,7 +47,7 @@ vi.mock('../../services/profilesService', () => ({
 vi.mock('../../services/rideDataService', () => ({ fetchRoute: (...x: unknown[]) => m.route(...x) }));
 vi.mock('../../services/supabaseClient', () => ({ supabase: null, unsubscribeChannel: async () => {} }));
 
-import CrewScreen, { formatLastActive } from '../CrewScreen';
+import CrewScreen, { formatAgo, formatLastActive } from '../CrewScreen';
 
 let root: ReactTestRenderer;
 const text = (node: ReactTestInstance | string): string =>
@@ -58,6 +60,11 @@ const mount = async () => { await act(async () => { root = create(<CrewScreen />
 
 const friendship = (a: string, b: string, by: string, status = 'accepted') => ({
   user_a_id: a, user_b_id: b, requested_by: by, status, created_at: '', responded_at: null,
+});
+// A pending request I sent to `id` ('me' sorts after these ids, so it is user_b).
+const sent = (id: string, username: string) => ({
+  friendship: friendship(id, 'me', 'me', 'pending'),
+  friend: { user_id: id, username },
 });
 
 beforeEach(() => {
@@ -76,6 +83,7 @@ beforeEach(() => {
   m.outgoing.mockResolvedValue([]);
   m.send.mockResolvedValue({});
   m.search.mockResolvedValue([]);
+  m.cancel.mockResolvedValue(true);
 });
 afterEach(async () => { if (root) await act(async () => root.unmount()); });
 
@@ -143,6 +151,7 @@ test('empty states', async () => {
   await mount();
   expect(screen()).toContain('Nothing waiting on you.');
   expect(screen()).toContain('No friends yet.');
+  expect(screen()).not.toContain('SENT · WAITING ON THEM');
 });
 
 test('formatLastActive', () => {
@@ -161,7 +170,7 @@ const search = async (q: string) => {
 const profile = (id: string, username: string) => ({ user_id: id, username });
 
 test('search shows riders with the right action, excluding me', async () => {
-  m.outgoing.mockResolvedValue([friendship('me', 'olli-id', 'me', 'pending')]);
+  m.outgoing.mockResolvedValue([sent('olli-id', 'olli')]);
   m.search.mockResolvedValue([
     profile('me', 'myself'),
     profile('maya-id', 'maya_rides'),
@@ -184,7 +193,7 @@ test('+ Add sends a friend request and shows it as requested', async () => {
   m.search.mockResolvedValue([profile('newbie-id', 'newbie')]);
   await mount();
   await search('new');
-  m.outgoing.mockResolvedValue([friendship('me', 'newbie-id', 'me', 'pending')]);
+  m.outgoing.mockResolvedValue([sent('newbie-id', 'newbie')]);
   await press(button('+ Add'));
   expect(m.send).toHaveBeenCalledWith('me', 'newbie-id');
   expect(screen()).toContain('Friend request sent to @newbie.');
@@ -218,4 +227,41 @@ test('+ Add Friend focuses the username search', async () => {
   await act(async () => { root = create(<CrewScreen />, { createNodeMock: () => ({ focus }) }); });
   await press(button('+ Add Friend'));
   expect(focus).toHaveBeenCalled();
+});
+
+test('sent requests show who I asked, that it is waiting, and can be cancelled', async () => {
+  m.outgoing.mockResolvedValue([sent('olli-id', 'olli')]);
+  await mount();
+  expect(screen()).toContain('SENT · WAITING ON THEM · 1');
+  expect(screen()).toContain('Friend request — @olli');
+  expect(screen()).toContain('Waiting for a reply');
+  m.outgoing.mockResolvedValue([]);
+  await press(button('Cancel request'));
+  expect(m.cancel).toHaveBeenCalledWith('me', 'olli-id');
+  expect(screen()).toContain('Cancelled your friend request to @olli.');
+  expect(screen()).not.toContain('SENT · WAITING ON THEM');
+});
+
+test('cancelling a request they already answered says so', async () => {
+  m.outgoing.mockResolvedValue([sent('olli-id', 'olli')]);
+  m.cancel.mockResolvedValue(false);
+  await mount();
+  await press(button('Cancel request'));
+  expect(screen()).toContain('@olli already answered your request.');
+});
+
+test('a failed cancel shows the error', async () => {
+  m.outgoing.mockResolvedValue([sent('olli-id', 'olli')]);
+  m.cancel.mockRejectedValue(new Error('cancel blocked'));
+  await mount();
+  await press(button('Cancel request'));
+  expect(screen()).toContain('cancel blocked');
+});
+
+test('formatAgo', () => {
+  const now = Date.parse('2026-01-01T12:00:00Z');
+  expect(formatAgo('2026-01-01T12:00:00Z', now)).toBe('sent just now');
+  expect(formatAgo('2026-01-01T11:45:00Z', now)).toBe('sent 15m ago');
+  expect(formatAgo('2026-01-01T09:00:00Z', now)).toBe('sent 3h ago');
+  expect(formatAgo('', now)).toBe('sent recently');
 });
