@@ -7,12 +7,6 @@
  * - Email and password sign-in, with session persistence and token
  *   auto-refresh handled by the client in supabaseClient.ts.
  * - Sign-out.
- * - Password reset: sendPasswordReset emails a link that deep-links
- *   back into the app at pacelock://auth-callback. The provider
- *   listens for that URL, restores the recovery session, and flips
- *   needsNewPassword so the gate shows the set-new-password form.
- * - Email confirmation links use the same deep link and session
- *   restore path.
  *
  * When Supabase env vars are missing (isSupabaseConfigured is false),
  * the provider reports configured=false and the gate lets the app run
@@ -27,17 +21,10 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import * as Linking from 'expo-linking';
 import type { Session, User } from '@supabase/supabase-js';
 import { isSupabaseConfigured, supabase } from '../services/supabaseClient';
 import { ensureProfile, fetchProfile } from '../services/profilesService';
 import type { ProfileRow } from '../services/database.types';
-
-export const AUTH_REDIRECT_URL = 'pacelock://auth-callback';
-
-interface SignUpResult {
-  needsEmailConfirmation: boolean;
-}
 
 interface AuthContextValue {
   configured: boolean;
@@ -45,16 +32,13 @@ interface AuthContextValue {
   session: Session | null;
   user: User | null;
   profile: ProfileRow | null;
-  needsNewPassword: boolean;
   signUp: (
     email: string,
     password: string,
     username: string
-  ) => Promise<SignUpResult>;
+  ) => Promise<void>;
   signIn: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
-  sendPasswordReset: (email: string) => Promise<void>;
-  setNewPassword: (password: string) => Promise<void>;
   refreshProfile: () => Promise<void>;
 }
 
@@ -68,33 +52,10 @@ function usernameSeedFor(user: User): string {
   return emailPrefix.replace(/[^a-zA-Z0-9_.-]/g, '') || 'rider';
 }
 
-/** Parses the fragment and query of a deep link into a param map. */
-function parseLinkParams(url: string): Record<string, string> {
-  const params: Record<string, string> = {};
-  const collect = (part: string) => {
-    for (const pair of part.split('&')) {
-      const idx = pair.indexOf('=');
-      if (idx > 0) {
-        params[decodeURIComponent(pair.slice(0, idx))] = decodeURIComponent(
-          pair.slice(idx + 1)
-        );
-      }
-    }
-  };
-  const hashIdx = url.indexOf('#');
-  if (hashIdx >= 0) collect(url.slice(hashIdx + 1));
-  const qIdx = url.indexOf('?');
-  if (qIdx >= 0 && (hashIdx < 0 || qIdx < hashIdx)) {
-    collect(url.slice(qIdx + 1, hashIdx >= 0 ? hashIdx : undefined));
-  }
-  return params;
-}
-
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState<boolean>(isSupabaseConfigured);
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<ProfileRow | null>(null);
-  const [needsNewPassword, setNeedsNewPassword] = useState(false);
   const ensuredForRef = useRef<string | null>(null);
 
   const syncProfile = useCallback(async (user: User | null) => {
@@ -138,11 +99,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const { data: subscription } = supabase.auth.onAuthStateChange(
       (event, nextSession) => {
         setSession(nextSession);
-        if (event === 'PASSWORD_RECOVERY') setNeedsNewPassword(true);
         if (event === 'SIGNED_OUT') {
           setProfile(null);
           ensuredForRef.current = null;
-          setNeedsNewPassword(false);
         }
         void syncProfile(nextSession?.user ?? null);
       }
@@ -153,48 +112,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [syncProfile]);
 
-  // Deep links: email confirmation and password recovery land here.
-  useEffect(() => {
-    if (!supabase) return;
-    const client = supabase;
-    const handleUrl = async (url: string | null) => {
-      if (!url || !url.includes('auth-callback')) return;
-      const params = parseLinkParams(url);
-      const accessToken = params['access_token'];
-      const refreshToken = params['refresh_token'];
-      if (accessToken && refreshToken) {
-        const { error } = await client.auth.setSession({
-          access_token: accessToken,
-          refresh_token: refreshToken,
-        });
-        if (!error && params['type'] === 'recovery') {
-          setNeedsNewPassword(true);
-        }
-      }
-    };
-    void Linking.getInitialURL().then(handleUrl);
-    const sub = Linking.addEventListener('url', (e) => void handleUrl(e.url));
-    return () => sub.remove();
-  }, []);
-
   const signUp = useCallback(
     async (
       email: string,
       password: string,
       username: string
-    ): Promise<SignUpResult> => {
+    ): Promise<void> => {
       if (!supabase) throw new Error('Supabase is not configured.');
-      const { data, error } = await supabase.auth.signUp({
+      const { error } = await supabase.auth.signUp({
         email: email.trim(),
         password,
         options: {
           data: { username: username.trim() },
-          emailRedirectTo: AUTH_REDIRECT_URL,
         },
       });
       if (error) throw new Error(error.message);
-      // No session means the project requires email confirmation.
-      return { needsEmailConfirmation: !data.session };
     },
     []
   );
@@ -213,21 +145,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await supabase.auth.signOut();
   }, []);
 
-  const sendPasswordReset = useCallback(async (email: string) => {
-    if (!supabase) throw new Error('Supabase is not configured.');
-    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-      redirectTo: AUTH_REDIRECT_URL,
-    });
-    if (error) throw new Error(error.message);
-  }, []);
-
-  const setNewPassword = useCallback(async (password: string) => {
-    if (!supabase) throw new Error('Supabase is not configured.');
-    const { error } = await supabase.auth.updateUser({ password });
-    if (error) throw new Error(error.message);
-    setNeedsNewPassword(false);
-  }, []);
-
   const refreshProfile = useCallback(async () => {
     await syncProfile(session?.user ?? null);
   }, [session, syncProfile]);
@@ -239,26 +156,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       session,
       user: session?.user ?? null,
       profile,
-      needsNewPassword,
       signUp,
       signIn,
       signOut,
-      sendPasswordReset,
-      setNewPassword,
       refreshProfile,
     }),
-    [
-      loading,
-      session,
-      profile,
-      needsNewPassword,
-      signUp,
-      signIn,
-      signOut,
-      sendPasswordReset,
-      setNewPassword,
-      refreshProfile,
-    ]
+    [loading, session, profile, signUp, signIn, signOut, refreshProfile]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

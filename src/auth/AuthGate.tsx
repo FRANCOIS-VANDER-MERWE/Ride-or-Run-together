@@ -2,7 +2,6 @@
  * Decides what the user sees based on auth state:
  * - Supabase not configured: the app, unauthenticated (dev and demo).
  * - Restoring a session: a short splash.
- * - Password recovery in progress: the set-new-password form.
  * - No session: the sign-in screen.
  * - Session: the app.
  */
@@ -25,10 +24,7 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (auth.needsNewPassword) return <AuthScreen initialMode="newPassword" />;
-
   if (!auth.session) return <AuthScreen />;
 
   return <>{children}</>;
 }
-
