@@ -3,6 +3,7 @@
  * NOW (adaptive home: no session, invites, lobby, ride mode, recap),
  * PLAN (routes and the session wizard), CREW (invites, friends),
  * MUSIC (Apple Music player that publishes to the pack).
+ * Profile opens as an overlay from the @username pill in the header.
  * Auth wraps everything; without a session the gate shows the
  * sign-in screen. The old 3-tab components (ComplicationsView,
  * PackDeck, MusicSyncDeck) stay in the tree unrendered until each
@@ -21,6 +22,7 @@ import NowScreen from './screens/NowScreen';
 import PlanScreen from './screens/PlanScreen';
 import CrewScreen from './screens/CrewScreen';
 import MusicScreen from './screens/MusicScreen';
+import ProfileScreen from './screens/ProfileScreen';
 
 export type ShellTab = 'now' | 'plan' | 'crew' | 'music';
 
@@ -33,6 +35,7 @@ const TABS: { id: ShellTab; label: string; Icon: typeof Home }[] = [
 
 function Shell() {
   const [activeTab, setActiveTab] = useState<ShellTab>('now');
+  const [profileOpen, setProfileOpen] = useState(false);
   // Tabs mount on first visit and then STAY mounted, hidden with
   // display:none. Unmounting on switch wiped every screen's state:
   // the open pack session, music search results, and mid-ride stats.
@@ -52,7 +55,7 @@ function Shell() {
         <Text className="text-[17px] font-bold tracking-[3px] text-fog">
           PACELOCK
         </Text>
-        <AccountButton />
+        <AccountButton onOpenProfile={() => setProfileOpen(true)} />
       </View>
       <View className="flex-1">
         {visited.has('now') && (
@@ -95,6 +98,11 @@ function Shell() {
           );
         })}
       </View>
+      {profileOpen && (
+        <View className="absolute inset-0 z-10 bg-ink">
+          <ProfileScreen onClose={() => setProfileOpen(false)} />
+        </View>
+      )}
     </SafeAreaView>
   );
 }
