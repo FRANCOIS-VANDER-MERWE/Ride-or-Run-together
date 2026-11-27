@@ -44,6 +44,7 @@ import {
 } from '../services/supabaseClient';
 import type { SessionPlaybackStateRow } from '../services/database.types';
 import { appleMusicProvider } from '../music/providers/AppleMusicProvider';
+import { setMusicOnboardingSeen } from '../music/storage';
 import {
   AuthState,
   CanonicalTrack,
@@ -343,6 +344,9 @@ export default function MusicSyncDeck() {
     try {
       const state = await appleMusicProvider.connect();
       setAppleAuth(state);
+      // Connecting here also counts as having seen the onboarding screen,
+      // so the user is never nagged with it after signing up.
+      void setMusicOnboardingSeen();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Apple Music connect failed.');
     }

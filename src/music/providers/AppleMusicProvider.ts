@@ -28,6 +28,7 @@ import {
   getAppleDeveloperToken as getDeveloperToken,
   searchAppleCatalog,
 } from '../appleMusicApi';
+import { getMusicConnected, setMusicConnected } from '../storage';
 import {
   AuthState,
   CanonicalTrack,
@@ -189,6 +190,8 @@ export class AppleMusicProvider implements MusicProvider {
   private kitLoadPromise: Promise<MusicKitInstance | null> | null = null;
   private kitError: string | null = null;
 
+  private restorePromise: Promise<void> | null = null;
+
   private currentTrack: CanonicalTrack | null = null;
   private kind: PlaybackKind | null = null;
   private lastKitPlaybackError: string | null = null;
@@ -322,6 +325,66 @@ export class AppleMusicProvider implements MusicProvider {
 
   // --- auth ---
 
+  /**
+   * One-time restore of the connected state after a reload / restart.
+   * Runs lazily on the first getAuthState() call and is cached, so the
+   * kit is loaded at most once for it.
+   *
+   * Never throws: any failure just leaves the provider disconnected,
+   * and the real error surfaces when the user taps Connect.
+   *
+   * - Catalog (native, token-less web): the persisted flag alone
+   *   restores it — there is no account to re-check.
+   * - MusicKit (web with a token): the flag only says the user
+   *   connected before, so the kit is loaded and `isAuthorized` is
+   *   read back. That is a property read, not a prompt — restore never
+   *   asks the user to sign in. An expired token reports
+   *   not-connected, and tapping Connect re-authorizes.
+   */
+  private async restoreConnectedState(): Promise<void> {
+    if (this.restorePromise) return this.restorePromise;
+    this.restorePromise = (async () => {
+      let connected = false;
+      try {
+        connected = await getMusicConnected();
+      } catch {
+        connected = false;
+      }
+      if (!connected) return;
+      if (this.canUseMusicKit()) {
+        let kit: MusicKitInstance | null = null;
+        try {
+          kit = await this.ensureKit();
+        } catch {
+          kit = null;
+        }
+        if (kit?.isAuthorized) {
+          this.authState = {
+            isConnected: true,
+            isPremiumOrSubscribed: true,
+            userDisplayName: 'Apple Music account',
+            expiresAtMs: null,
+          };
+        }
+        // The kit load hides the Expo `process` global (see above);
+        // connect() restores it after authorize(), and restore does the
+        // same after its isAuthorized read. Not authorized (token
+        // expired/revoked) or kit failed to load: stay disconnected;
+        // tapping Connect re-authorizes and surfaces the real error.
+        restoreProcessGlobal();
+        return;
+      }
+      // Catalog mode: no account to re-check, the flag is the answer.
+      this.authState = {
+        isConnected: true,
+        isPremiumOrSubscribed: null,
+        userDisplayName: 'Apple Music catalog',
+        expiresAtMs: null,
+      };
+    })();
+    return this.restorePromise;
+  }
+
   public async connect(): Promise<AuthState> {
     if (this.canUseMusicKit()) {
       const problem = developerTokenProblem(getDeveloperToken());
@@ -350,6 +413,7 @@ export class AppleMusicProvider implements MusicProvider {
         userDisplayName: 'Apple Music account',
         expiresAtMs: null,
       };
+      await setMusicConnected(true).catch(() => {});
       this.emit();
       return this.authState;
     }
@@ -361,6 +425,7 @@ export class AppleMusicProvider implements MusicProvider {
       userDisplayName: 'Apple Music catalog',
       expiresAtMs: null,
     };
+    await setMusicConnected(true).catch(() => {});
     this.emit();
     return this.authState;
   }
@@ -376,10 +441,12 @@ export class AppleMusicProvider implements MusicProvider {
       userDisplayName: null,
       expiresAtMs: null,
     };
+    await setMusicConnected(false).catch(() => {});
     this.emit();
   }
 
   public async getAuthState(): Promise<AuthState> {
+    await this.restoreConnectedState().catch(() => {});
     if (this.kit) {
       this.authState = {
         ...this.authState,
