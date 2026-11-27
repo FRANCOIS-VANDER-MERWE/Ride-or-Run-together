@@ -87,6 +87,23 @@ export async function fetchIncomingRequests(
   return withProfiles(data ?? [], myUserId);
 }
 
+/** Pending requests I sent that the other person has not answered yet. */
+export async function fetchOutgoingRequests(
+  myUserId: string
+): Promise<FriendshipRow[]> {
+  const db = requireSupabase();
+  const { data, error } = await db
+    .from('friendships')
+    .select('*')
+    .or(`user_a_id.eq.${myUserId},user_b_id.eq.${myUserId}`)
+    .eq('status', 'pending')
+    .eq('requested_by', myUserId);
+  if (error) {
+    throw new Error(`[Supabase] fetchOutgoingRequests: ${error.message}`);
+  }
+  return data ?? [];
+}
+
 export async function respondToFriendRequest(
   myUserId: string,
   otherUserId: string,
