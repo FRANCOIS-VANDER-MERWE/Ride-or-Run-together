@@ -1,36 +1,43 @@
 /**
- * PACELOCK shell. Three tabs, all backed by real data:
- * Ride (active session dashboard), Pack (sessions, friends, live
- * location, shared queue), Music (Apple Music player that publishes
- * to the pack). Auth wraps everything; without a session the gate
- * shows the sign-in screen.
+ * PACELOCK shell. Four tabs, all backed by real data:
+ * NOW (adaptive home: no session, invites, lobby, ride mode, recap),
+ * PLAN (routes and the session wizard), CREW (invites, friends),
+ * MUSIC (Apple Music player that publishes to the pack).
+ * Auth wraps everything; without a session the gate shows the
+ * sign-in screen. The old 3-tab components (ComplicationsView,
+ * PackDeck, MusicSyncDeck) stay in the tree unrendered until each
+ * tab's real screen lands.
  */
 import React, { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import { Flag, Music2, Users } from 'lucide-react-native';
+import { Home, Music2, Route, Users } from 'lucide-react-native';
 import { AuthProvider } from './auth/AuthProvider';
 import AuthGate from './auth/AuthGate';
 import AccountButton from './auth/AccountButton';
 import { ActiveSessionProvider } from './session/ActiveSessionContext';
-import PackDeck from './components/PackDeck';
-import ComplicationsView, { type ShellTab } from './components/ComplicationsView';
-import MusicSyncDeck from './components/MusicSyncDeck';
+import NowScreen from './screens/NowScreen';
+import PlanScreen from './screens/PlanScreen';
+import CrewScreen from './screens/CrewScreen';
+import MusicScreen from './screens/MusicScreen';
 
-const TABS: { id: ShellTab; label: string; Icon: typeof Flag }[] = [
-  { id: 'ride', label: 'Ride', Icon: Flag },
-  { id: 'pack', label: 'Pack', Icon: Users },
-  { id: 'music', label: 'Music', Icon: Music2 },
+export type ShellTab = 'now' | 'plan' | 'crew' | 'music';
+
+const TABS: { id: ShellTab; label: string; Icon: typeof Home }[] = [
+  { id: 'now', label: 'NOW', Icon: Home },
+  { id: 'plan', label: 'PLAN', Icon: Route },
+  { id: 'crew', label: 'CREW', Icon: Users },
+  { id: 'music', label: 'MUSIC', Icon: Music2 },
 ];
 
 function Shell() {
-  const [activeTab, setActiveTab] = useState<ShellTab>('ride');
+  const [activeTab, setActiveTab] = useState<ShellTab>('now');
   // Tabs mount on first visit and then STAY mounted, hidden with
   // display:none. Unmounting on switch wiped every screen's state:
   // the open pack session, music search results, and mid-ride stats.
   const [visited, setVisited] = useState<ReadonlySet<ShellTab>>(
-    () => new Set<ShellTab>(['ride'])
+    () => new Set<ShellTab>(['now'])
   );
   const showTab = (tab: ShellTab) => {
     setVisited((prev) =>
@@ -48,19 +55,24 @@ function Shell() {
         <AccountButton />
       </View>
       <View className="flex-1">
-        {visited.has('ride') && (
-          <View className={activeTab === 'ride' ? 'flex-1' : 'hidden'}>
-            <ComplicationsView onNavigate={showTab} />
+        {visited.has('now') && (
+          <View className={activeTab === 'now' ? 'flex-1' : 'hidden'}>
+            <NowScreen onNavigate={showTab} />
           </View>
         )}
-        {visited.has('pack') && (
-          <View className={activeTab === 'pack' ? 'flex-1' : 'hidden'}>
-            <PackDeck />
+        {visited.has('plan') && (
+          <View className={activeTab === 'plan' ? 'flex-1' : 'hidden'}>
+            <PlanScreen />
+          </View>
+        )}
+        {visited.has('crew') && (
+          <View className={activeTab === 'crew' ? 'flex-1' : 'hidden'}>
+            <CrewScreen />
           </View>
         )}
         {visited.has('music') && (
           <View className={activeTab === 'music' ? 'flex-1' : 'hidden'}>
-            <MusicSyncDeck />
+            <MusicScreen />
           </View>
         )}
       </View>
