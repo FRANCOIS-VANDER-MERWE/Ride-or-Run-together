@@ -16,7 +16,8 @@ import {
   View,
 } from 'react-native';
 import type { GestureResponderEvent } from 'react-native';
-import { Pause, Play, SkipBack, SkipForward } from 'lucide-react-native';
+import type { TextInputInstance } from 'react-native';
+import { Pause, Play, Search, SkipBack, SkipForward, X } from 'lucide-react-native';
 
 import { appleMusicProvider } from '../music/providers/AppleMusicProvider';
 import { runSessionAudio } from '../music/sessionAudio';
@@ -87,6 +88,26 @@ export default function MusicScreen({
       mountedRef.current = false;
     };
   }, []);
+
+  // Search field ref, so clearing can hand the keyboard straight back.
+  const inputRef = useRef<TextInputInstance>(null);
+
+  /** Typing the query back to empty clears the results the same way. */
+  const handleChangeQuery = (text: string) => {
+    setQuery(text);
+    if (text === '') {
+      setResults([]);
+      setError(null);
+    }
+  };
+
+  /** Clear the query, the results, and any error. Playback is untouched. */
+  const handleClearSearch = () => {
+    setQuery('');
+    setResults([]);
+    setError(null);
+    inputRef.current?.focus();
+  };
 
   const handleSearch = async () => {
     const q = query.trim();
@@ -220,7 +241,11 @@ export default function MusicScreen({
   const kindLabel = currSnapshot?.kind ? KIND_LABELS[currSnapshot.kind] : null;
 
   return (
-    <ScrollView className="flex-1 bg-ink" contentContainerClassName="grow gap-4 px-4 py-4">
+    <ScrollView
+      className="flex-1 bg-ink"
+      contentContainerClassName="grow gap-4 px-4 py-4"
+      keyboardShouldPersistTaps="handled"
+    >
       <View className="h-8 flex-row items-center justify-between">
         <Text className="font-mono text-[16px] tracking-[2px] text-muted">MUSIC</Text>
         <Pressable
@@ -311,22 +336,38 @@ export default function MusicScreen({
           </View>
         )}
       </View>
-      <TextInput
-        className="rounded-2xl border border-line bg-panel2 px-3 py-2.5 text-[14px] text-fog"
-        placeholder="Search Apple Music (song or artist)..."
-        value={query}
-        onChangeText={setQuery}
-        onSubmitEditing={handleSearch}
-        returnKeyType="search"
-        autoCapitalize="none"
-        autoCorrect={false}
-      />
+      <View className="flex-row items-center gap-2 rounded-2xl border border-line bg-panel2 px-3 py-2.5">
+        <Search size={18} color="#8A93A6" />
+        <TextInput
+          ref={inputRef}
+          className="min-w-0 flex-1 text-[14px] text-fog"
+          placeholder="Search Apple Music (song or artist)..."
+          value={query}
+          onChangeText={handleChangeQuery}
+          onSubmitEditing={handleSearch}
+          returnKeyType="search"
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
+        {query.length > 0 ? (
+          <Pressable
+            onPress={handleClearSearch}
+            className="h-7 w-7 items-center justify-center rounded-full bg-accent"
+            accessibilityRole="button"
+            accessibilityLabel="Clear search"
+          >
+            <X size={16} color="#0A0C10" />
+          </Pressable>
+        ) : null}
+      </View>
       {searching ? <Text className="text-[13px] text-muted">Searching…</Text> : null}
       {error ? <Text className="text-[13px] leading-5 text-danger">{error}</Text> : null}
       {results.length > 0 ? (
         <View className="rounded-2xl bg-panel border border-line p-2">
+          <Text className="px-3 pb-1 pt-2 font-mono text-[12px] font-bold text-accent">
+            RESULTS
+          </Text>
           {results.map((track, index) => {
-            const active = index === currentResultIndex;
             return (
               <Pressable
                 key={`${track.providerIds.apple ?? track.isrc ?? track.title}-${index}`}
@@ -342,7 +383,7 @@ export default function MusicScreen({
                   </View>
                 )}
                 <View className="flex-1">
-                  <Text className={`text-[15px] font-semibold ${active ? 'text-volt' : 'text-fog'}`} numberOfLines={1}>
+                  <Text className={`text-[15px] font-semibold ${'text-fog'}`} numberOfLines={1}>
                     {track.title}
                   </Text>
                   <Text className="text-[13px] text-muted" numberOfLines={1}>
