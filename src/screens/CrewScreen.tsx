@@ -359,9 +359,9 @@ export default function CrewScreen() {
   );
 
   return (
-    <ScrollView className="flex-1 bg-ink" contentContainerClassName="gap-4 px-5 py-5">
-      <View className="flex-row items-center justify-between">
-        <Text className="font-mono text-[12px] tracking-[2px] text-muted">CREW · FRIENDS & INBOX</Text>
+    <ScrollView className="flex-1 bg-ink" contentContainerClassName="gap-4 px-4 py-4">
+      <View className="h-8 flex-row items-center justify-between">
+        <Text className="font-mono text-[16px] tracking-[2px] text-muted">CREW · FRIENDS & INBOX</Text>
         <Pressable
           className="rounded-full border border-line px-3 py-1.5"
           disabled={anyBusy}
@@ -382,7 +382,7 @@ export default function CrewScreen() {
         <>
           {/* INBOX: session invites + friend requests */}
           <View className="rounded-2xl border border-line bg-panel p-5">
-            <Text className="font-mono text-[11px] tracking-[2px] text-volt">
+            <Text className="font-mono text-[12px] tracking-[2px] text-volt">
               INBOX · NEEDS A REPLY · {inboxCount}
             </Text>
             {inboxCount === 0 && (

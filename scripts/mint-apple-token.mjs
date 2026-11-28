@@ -12,6 +12,14 @@
 // 200), but MusicKit JS will not queue or play anything with it. Pass
 // every origin the web build is served from (comma separated, or repeat
 // the flag).
+//
+// Native apps send no Origin header, so a token WITH an origin claim
+// 401s on mobile even though it works on web. Mint a second token
+// without --origin for native and write it to a different variable with
+// --env-var, e.g.:
+//   npm run mint:apple-token -- --env-var EXPO_PUBLIC_APPLE_MUSICKIT_DEVELOPER_TOKEN_NATIVE
+// (no --origin). The app picks that variable on iOS/Android and keeps
+// the origin-claimed token for web.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -26,6 +34,7 @@ function parseArgs(argv) {
     else if (arg === '--team' || arg === '-t') out.teamId = argv[++i];
     else if (arg === '--kid' || arg === '-i') out.keyId = argv[++i];
     else if (arg === '--days' || arg === '-d') out.days = Number(argv[++i]);
+    else if (arg === '--env-var' || arg === '-e') out.envVar = argv[++i];
     else if (arg === '--origin' || arg === '-o') {
       out.origins = out.origins || [];
       for (const o of String(argv[++i]).split(',')) {
@@ -39,7 +48,7 @@ function parseArgs(argv) {
 }
 
 function base64UrlEncode(input) {
-  const buf = Buffer.isBuffer(input) ? input : Buffer.from(input, 'utf8');
+  const buf = Buffer.isBuffer(input) ? Buffer.from(input) : Buffer.from(input, 'utf8');
   return buf
     .toString('base64')
     .replace(/=/g, '')
@@ -125,7 +134,11 @@ const signature = crypto.sign('sha256', Buffer.from(signingInput, 'utf8'), {
 
 const jwt = `${signingInput}.${base64UrlEncode(signature)}`;
 
-// Write or update `.env` in project root
+// Write or update `.env` in project root. --env-var picks which line the
+// token goes to, so a second (native, no-origin) token never clobbers
+// the web token.
+const envVarName =
+  args.envVar || 'EXPO_PUBLIC_APPLE_MUSICKIT_DEVELOPER_TOKEN';
 const envPath = path.join(process.cwd(), '.env');
 const examplePath = path.join(process.cwd(), '.env.example');
 let envContent = '';
@@ -136,10 +149,10 @@ if (fs.existsSync(envPath)) {
   envContent = fs.readFileSync(examplePath, 'utf8');
 }
 
-const envLine = `EXPO_PUBLIC_APPLE_MUSICKIT_DEVELOPER_TOKEN=${jwt}`;
-if (envContent.includes('EXPO_PUBLIC_APPLE_MUSICKIT_DEVELOPER_TOKEN=')) {
+const envLine = `${envVarName}=${jwt}`;
+if (envContent.includes(`${envVarName}=`)) {
   envContent = envContent.replace(
-    /^EXPO_PUBLIC_APPLE_MUSICKIT_DEVELOPER_TOKEN=.*$/m,
+    new RegExp(`^${envVarName}=.*$`, 'm'),
     envLine
   );
 } else {
@@ -161,5 +174,4 @@ if (payload.origin) {
   console.log('                songs with it. Re-run with --origin http://localhost:8081');
   console.log('                (plus your real domain when deployed).');
 }
-console.log(`   • Saved to : ${envPath} (EXPO_PUBLIC_APPLE_MUSICKIT_DEVELOPER_TOKEN)\n`);
-
+console.log(`   • Saved to : ${envPath} (${envVarName})\n`);

@@ -3,11 +3,12 @@
  * NOW (adaptive home: no session, invites, lobby, ride mode, recap),
  * PLAN (routes and the session wizard), CREW (invites, friends),
  * MUSIC (Apple Music player that publishes to the pack).
- * Profile opens as an overlay from the @username pill in the header.
- * Auth wraps everything; without a session the gate shows the
- * sign-in screen. The old 3-tab components (ComplicationsView,
- * PackDeck, MusicSyncDeck) stay in the tree unrendered until each
- * tab's real screen lands.
+ * Profile opens as an overlay from the @username pill in the header
+ * or the MUSIC tab's Apple Music button (which opens Profile with the
+ * music connect modal already open). Auth wraps everything; without a
+ * session the gate shows the sign-in screen. The old 3-tab components
+ * (ComplicationsView, PackDeck, MusicSyncDeck) stay in the tree
+ * unrendered until each tab's real screen lands.
  */
 import React, { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
@@ -36,6 +37,11 @@ const TABS: { id: ShellTab; label: string; Icon: typeof Home }[] = [
 function Shell() {
   const [activeTab, setActiveTab] = useState<ShellTab>('now');
   const [profileOpen, setProfileOpen] = useState(false);
+  // When Profile is opened from the MUSIC tab's Apple Music button,
+  // Profile mounts with its music connect modal already open. The flag
+  // is cleared whenever the modal closes or Profile closes, so opening
+  // Profile from the @username pill never shows the modal.
+  const [profileMusicModalOpen, setProfileMusicModalOpen] = useState(false);
   // Tabs mount on first visit and then STAY mounted, hidden with
   // display:none. Unmounting on switch wiped every screen's state:
   // the open pack session, music search results, and mid-ride stats.
@@ -75,7 +81,13 @@ function Shell() {
         )}
         {visited.has('music') && (
           <View className={activeTab === 'music' ? 'flex-1' : 'hidden'}>
-            <MusicScreen />
+            <MusicScreen
+              isActive={activeTab === 'music'}
+              onOpenMusicAccount={() => {
+                setProfileOpen(true);
+                setProfileMusicModalOpen(true);
+              }}
+            />
           </View>
         )}
       </View>
@@ -100,7 +112,14 @@ function Shell() {
       </View>
       {profileOpen && (
         <View className="absolute inset-0 z-10 bg-ink">
-          <ProfileScreen onClose={() => setProfileOpen(false)} />
+          <ProfileScreen
+            onClose={() => {
+              setProfileOpen(false);
+              setProfileMusicModalOpen(false);
+            }}
+            musicModalOpen={profileMusicModalOpen}
+            onCloseMusicModal={() => setProfileMusicModalOpen(false)}
+          />
         </View>
       )}
     </SafeAreaView>

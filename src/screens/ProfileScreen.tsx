@@ -1,18 +1,31 @@
 /**
- * Profile overlay — opened from the @username pill in the header.
+ * Profile overlay — opened from the @username pill in the header
+ * or the MUSIC tab's Apple Music button (which opens it with the
+ * music connect modal already open).
  * Full-screen over the tab shell; back returns to the tab you were on.
  *
- * Only Sign Out is wired up for now. Everything else on this screen
- * is placeholder content from the mockup, to be wired in later steps:
- * username editing, the live-location toggle, stats, and music accounts.
- * The username itself is real (same source as the header pill).
+ * Sign Out and the music account connection are wired up. Everything
+ * else on this screen is placeholder content from the mockup, to be
+ * wired in later steps: username editing, the live-location toggle,
+ * and stats. The username itself is real (same source as the header pill).
  */
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { ChevronLeft } from 'lucide-react-native';
 import { useAuth } from '../auth/AuthProvider';
+import { appleMusicProvider } from '../music/providers/AppleMusicProvider';
+import { setMusicOnboardingSeen } from '../music/storage';
+import type { AuthState } from '../music/types';
 
-export default function ProfileScreen({ onClose }: { onClose: () => void }) {
+export default function ProfileScreen({
+  onClose,
+  musicModalOpen,
+  onCloseMusicModal,
+}: {
+  onClose: () => void;
+  musicModalOpen: boolean;
+  onCloseMusicModal: () => void;
+}) {
   const auth = useAuth();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const label = auth.profile?.username ?? auth.user?.email ?? 'Account';
@@ -20,6 +33,53 @@ export default function ProfileScreen({ onClose }: { onClose: () => void }) {
   const handleSignOut = () => {
     setConfirmOpen(false);
     void auth.signOut();
+  };
+
+  // --- Apple Music connection. The provider singleton is the source of
+  // truth; this screen reads it fresh on every mount (Profile mounts
+  // anew each time it opens) and refreshes it after a connect/disconnect.
+  const [appleAuth, setAppleAuth] = useState<AuthState | null>(null);
+  // The modal starts closed and opens in an effect after mount. Starting
+  // visible blanked the screen when Profile was opened from the MUSIC
+  // tab, so it is always opened after the first paint instead. Profile
+  // mounts fresh on every open, so this only fires once per open.
+  const [connectModalOpen, setConnectModalOpen] = useState(false);
+  const [musicBusy, setMusicBusy] = useState(false);
+  const [musicError, setMusicError] = useState<string | null>(null);
+  const connected = !!appleAuth?.isConnected;
+
+  useEffect(() => {
+    appleMusicProvider.getAuthState().then(setAppleAuth).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (musicModalOpen) setConnectModalOpen(true);
+  }, [musicModalOpen]);
+
+  const closeConnectModal = () => {
+    setConnectModalOpen(false);
+    onCloseMusicModal();
+  };
+
+  const handleConfirmMusic = async () => {
+    closeConnectModal();
+    setMusicBusy(true);
+    setMusicError(null);
+    try {
+      if (connected) {
+        await appleMusicProvider.disconnect();
+      } else {
+        await appleMusicProvider.connect();
+        await setMusicOnboardingSeen();
+      }
+      setAppleAuth(await appleMusicProvider.getAuthState());
+    } catch (err) {
+      setMusicError(
+        err instanceof Error ? err.message : 'Could not change the music connection.'
+      );
+    } finally {
+      setMusicBusy(false);
+    }
   };
 
   return (
@@ -61,10 +121,25 @@ export default function ProfileScreen({ onClose }: { onClose: () => void }) {
           <Text className="text-[15px] font-semibold leading-6 text-fog">Streak 5 weeks</Text>
         </View>
 
-        {/* MUSIC ACCOUNTS — placeholder; wire to the real music account state later. */}
+        {/* MUSIC ACCOUNTS — live. The status line IS the button: tapping it
+            opens the connect / disconnect modal. No separate button. */}
         <View className="mt-4 rounded-2xl border border-line bg-panel p-5">
           <Text className="font-mono text-[11px] tracking-[2px] text-muted">MUSIC ACCOUNTS</Text>
-          <Text className="mt-3 text-[15px] font-semibold text-fog">apple_music · linked</Text>
+          <Pressable
+            onPress={() => setConnectModalOpen(true)}
+            disabled={musicBusy}
+            className="mt-3 flex-row items-center justify-between"
+            accessibilityRole="button"
+            accessibilityLabel={connected ? 'Apple Music connected. Tap to disconnect.' : 'Apple Music disconnected. Tap to connect.'}
+          >
+            <Text className={`text-[15px] font-semibold ${connected ? 'text-accent' : 'text-danger'}`}>
+              {connected ? '✓ Apple Music connected' : '✕ Apple Music disconnected'}
+            </Text>
+            <Text className="text-[18px] text-muted">›</Text>
+          </Pressable>
+          {musicError ? (
+            <Text className="mt-2 text-[13px] leading-5 text-danger">{musicError}</Text>
+          ) : null}
           <Text className="mt-2 text-[13px] text-muted">Tokens never shown — encrypted server-side.</Text>
         </View>
 
@@ -109,6 +184,43 @@ export default function ProfileScreen({ onClose }: { onClose: () => void }) {
             <Text className="mt-4 text-center text-[13px] leading-5 text-muted">
               Your music connection stays on — signing back in won’t ask you to connect again.
             </Text>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Apple Music connect / disconnect — same custom-modal pattern as
+          sign-out. Opened from the MUSIC ACCOUNTS status line, or from
+          the MUSIC tab, which opens Profile with this modal already open. */}
+      <Modal transparent visible={connectModalOpen} animationType="fade" onRequestClose={closeConnectModal}>
+        <View className="flex-1 items-center justify-center">
+          <Pressable
+            className="absolute inset-0"
+            style={{ backgroundColor: 'rgba(4,6,8,0.65)' }}
+            onPress={closeConnectModal}
+          />
+          <View className="w-[420px] max-w-[90%] rounded-2xl border border-line bg-panel p-6">
+            <View className="flex-row items-center justify-between">
+              <Text className="text-[20px] font-bold text-fog">
+                {connected ? 'Disconnect from Apple Music?' : 'Connect to Apple Music?'}
+              </Text>
+              <Pressable onPress={closeConnectModal} className="p-1">
+                <Text className="text-[22px] leading-none text-muted">×</Text>
+              </Pressable>
+            </View>
+            <View className="mt-6 flex-row gap-3">
+              <Pressable
+                onPress={closeConnectModal}
+                className="flex-1 items-center rounded-xl border border-line bg-panel2 py-3.5"
+              >
+                <Text className="text-[16px] font-semibold text-fog">No</Text>
+              </Pressable>
+              <Pressable
+                onPress={handleConfirmMusic}
+                className={`flex-1 items-center rounded-xl py-3.5 ${connected ? 'bg-danger' : 'bg-volt'}`}
+              >
+                <Text className="text-[16px] font-bold text-ink">Yes</Text>
+              </Pressable>
+            </View>
           </View>
         </View>
       </Modal>

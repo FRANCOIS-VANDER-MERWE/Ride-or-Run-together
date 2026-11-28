@@ -7,6 +7,8 @@
  * so the IDs handed to MusicKit for queueing are the catalog's own
  * playParams IDs, and previews come from the resource's previews array.
  */
+import { Platform } from 'react-native';
+
 import type { CanonicalTrack } from './types';
 import { ProviderError } from './types';
 
@@ -14,6 +16,19 @@ const API_BASE = 'https://api.music.apple.com/v1';
 export const DEFAULT_STOREFRONT = 'us';
 
 export function getAppleDeveloperToken(): string {
+  // Web keeps the origin-claimed token: MusicKit JS needs it to queue and
+  // play, and the browser sends a matching Origin header with every
+  // request. Native fetch sends no Origin header, so a token carrying an
+  // origin claim 401s on mobile even though it works on web (verified
+  // Nov 27, 2026: curl without Origin -> 401, with Origin -> 200).
+  // Native therefore uses a second token minted without --origin when
+  // one is configured, and falls back to the shared token otherwise.
+  if (Platform.OS !== 'web') {
+    const native = (
+      process.env.EXPO_PUBLIC_APPLE_MUSICKIT_DEVELOPER_TOKEN_NATIVE ?? ''
+    ).trim();
+    if (native) return native;
+  }
   return (
     process.env.EXPO_PUBLIC_APPLE_MUSICKIT_DEVELOPER_TOKEN ?? ''
   ).trim();
