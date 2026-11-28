@@ -1,8 +1,10 @@
 /**
  * MUSIC — playback wiring (steps 1-2 of the MUSIC rebuild).
  * Search the Apple Music catalog, play a result, and render it in the
- * Currently Playing card with a live progress bar. Solo only for now:
- * no queue, no DJ, no pack publishing, no session tracking.
+ * Currently Playing card with a live progress bar, plus a local solo
+ * queue of the songs still to come. The song that is playing is never
+ * in the queue: it leaves the list the moment it starts.
+ * No DJ, no pack publishing, no session tracking.
  * Step 2 (connect) already lives elsewhere: the header shows the
  * connection status and opens Profile with the connect modal.
  */
@@ -17,7 +19,7 @@ import {
 } from 'react-native';
 import type { GestureResponderEvent } from 'react-native';
 import type { TextInputInstance } from 'react-native';
-import { Pause, Play, Search, SkipBack, SkipForward, X } from 'lucide-react-native';
+import { ListPlus, Pause, Play, Search, SkipBack, SkipForward, X } from 'lucide-react-native';
 
 import { appleMusicProvider } from '../music/providers/AppleMusicProvider';
 import { runSessionAudio } from '../music/sessionAudio';
@@ -41,6 +43,10 @@ const KIND_LABELS: Record<PlaybackKind, string> = {
   preview: 'Preview · 30s, playing in this app',
   musickit: 'Full track · Apple Music (web)',
 };
+
+/** Identity for dedup and row keys: the same key the result rows use. */
+const trackKey = (track: CanonicalTrack) =>
+  track.providerIds.apple ?? track.isrc ?? track.title;
 
 export default function MusicScreen({
   onOpenMusicAccount,
@@ -70,10 +76,12 @@ export default function MusicScreen({
     };
   }, [isActive]);
 
-  // --- search + play (solo; no queue, no DJ, no pack publishing) ---
+  // --- search + play + local queue (solo; no DJ, no pack publishing) ---
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<CanonicalTrack[]>([]);
-  const [currentResultIndex, setCurrentResultIndex] = useState(-1);
+  // The local queue: the songs still to come, in order. The song that
+  // is playing is never in it.
+  const [queue, setQueue] = useState<CanonicalTrack[]>([]);
   const [searching, setSearching] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -132,7 +140,7 @@ export default function MusicScreen({
     }
   };
 
-  const playTrack = async (track: CanonicalTrack, index: number) => {
+  const playTrack = async (track: CanonicalTrack) => {
     if (!mountedRef.current) return;
     setBusy(true);
     setError(null);
@@ -143,7 +151,9 @@ export default function MusicScreen({
           await appleMusicProvider.playTrack(track, 0);
           if (!mountedRef.current) return;
           setCurrTrack(track);
-          setCurrentResultIndex(index);
+          // The song that starts playing leaves the queue: the queue
+          // holds only the songs still to come, in order.
+          setQueue((prev) => prev.filter((t) => trackKey(t) !== trackKey(track)));
           const snap = await appleMusicProvider.getSnapshot();
           if (mountedRef.current) setCurrSnapshot(snap);
         }
@@ -155,6 +165,20 @@ export default function MusicScreen({
     } finally {
       if (mountedRef.current) setBusy(false);
     }
+  };
+
+  /** Append to the end of the queue. No duplicates, and the song that is
+   * playing cannot be queued. Queuing from an empty queue with nothing
+   * playing starts it right away. */
+  const enqueue = (track: CanonicalTrack) => {
+    const key = trackKey(track);
+    if (currTrack && trackKey(currTrack) === key) return;
+    if (queue.some((t) => trackKey(t) === key)) return;
+    if (queue.length === 0 && !currTrack) {
+      void playTrack(track);
+      return;
+    }
+    setQueue([...queue, track]);
   };
 
   const playTrackRef = useRef(playTrack);
@@ -183,16 +207,17 @@ export default function MusicScreen({
     };
   }, [currTrack]);
 
-  // Auto-advance within your own search results when a track ends.
-  // Results-only, not the shared queue — the queue does not exist yet.
+  // Auto-advance to the next song in the queue when a track ends.
+  // When the queue runs out, playback stops — it never falls back
+  // to the search results.
   useEffect(() => {
     const unsub = appleMusicProvider.onTrackEnded(() => {
-      if (currentResultIndex >= 0 && currentResultIndex < results.length - 1) {
-        void playTrackRef.current(results[currentResultIndex + 1], currentResultIndex + 1);
+      if (queue.length > 0) {
+        void playTrackRef.current(queue[0]);
       }
     });
     return unsub;
-  }, [results, currentResultIndex]);
+  }, [queue]);
 
   const handleToggle = async () => {
     if (!currTrack) return;
@@ -218,11 +243,18 @@ export default function MusicScreen({
     }
   };
 
+  // SkipForward plays the next song in the queue (nothing happens when
+  // the queue is empty). SkipBack only restarts the current song.
   const handleSkip = (dir: 1 | -1) => {
-    const next = currentResultIndex + dir;
-    if (next >= 0 && next < results.length) {
-      void playTrack(results[next], next);
+    if (dir === 1) {
+      if (queue.length > 0) void playTrack(queue[0]);
+      return;
     }
+    if (!currTrack) return;
+    void appleMusicProvider
+      .seek(0)
+      .then(() => appleMusicProvider.getSnapshot().then(setCurrSnapshot).catch(() => {}))
+      .catch(() => {});
   };
 
   const handleSeek = (e: GestureResponderEvent) => {
@@ -303,11 +335,11 @@ export default function MusicScreen({
             <View className="mt-3 flex-row items-center justify-center gap-8">
               <Pressable
                 onPress={() => handleSkip(-1)}
-                disabled={currentResultIndex <= 0}
+                disabled={!currTrack}
                 className="p-2"
                 accessibilityLabel="Previous"
               >
-                <SkipBack size={22} color={currentResultIndex <= 0 ? '#8A93A6' : '#E8ECF1'} />
+                <SkipBack size={22} color={!currTrack ? '#8A93A6' : '#E8ECF1'} />
               </Pressable>
               <Pressable
                 onPress={handleToggle}
@@ -323,18 +355,52 @@ export default function MusicScreen({
               </Pressable>
               <Pressable
                 onPress={() => handleSkip(1)}
-                disabled={currentResultIndex < 0 || currentResultIndex >= results.length - 1}
+                disabled={queue.length === 0}
                 className="p-2"
                 accessibilityLabel="Next"
               >
                 <SkipForward
                   size={22}
-                  color={currentResultIndex < 0 || currentResultIndex >= results.length - 1 ? '#8A93A6' : '#E8ECF1'}
+                  color={queue.length === 0 ? '#8A93A6' : '#E8ECF1'}
                 />
               </Pressable>
             </View>
           </View>
         )}
+        {queue.length > 0 ? (
+          <>
+            <View className="mt-4 h-px bg-line" />
+            <Text className="mt-4 font-mono text-[12px] font-bold text-volt">QUEUE</Text>
+            <View className="mt-2">
+              {queue.map((track) => {
+                return (
+                  <Pressable
+                    key={trackKey(track)}
+                    onPress={() => void playTrack(track)}
+                    disabled={busy}
+                    className="flex-row items-center gap-3 rounded-xl py-2.5"
+                  >
+                    {track.artworkUrl ? (
+                      <Image source={{ uri: track.artworkUrl }} className="h-12 w-12 rounded-lg" />
+                    ) : (
+                      <View className="h-12 w-12 items-center justify-center rounded-lg bg-panel2">
+                        <Text className="text-[18px] text-muted">♪</Text>
+                      </View>
+                    )}
+                    <View className="flex-1">
+                      <Text className="text-[15px] font-semibold text-fog" numberOfLines={1}>
+                        {track.title}
+                      </Text>
+                      <Text className="text-[13px] text-muted" numberOfLines={1}>
+                        {track.artist}
+                      </Text>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </>
+        ) : null}
       </View>
       <View className="flex-row items-center gap-2 rounded-2xl border border-line bg-panel2 px-3 py-2.5">
         <Search size={18} color="#8A93A6" />
@@ -368,10 +434,13 @@ export default function MusicScreen({
             RESULTS
           </Text>
           {results.map((track, index) => {
+            const inQueue =
+              queue.some((t) => trackKey(t) === trackKey(track)) ||
+              (currTrack ? trackKey(currTrack) === trackKey(track) : false);
             return (
               <Pressable
-                key={`${track.providerIds.apple ?? track.isrc ?? track.title}-${index}`}
-                onPress={() => void playTrack(track, index)}
+                key={`${trackKey(track)}-${index}`}
+                onPress={() => void playTrack(track)}
                 disabled={busy}
                 className="flex-row items-center gap-3 rounded-xl px-3 py-2.5"
               >
@@ -383,14 +452,22 @@ export default function MusicScreen({
                   </View>
                 )}
                 <View className="flex-1">
-                  <Text className={`text-[15px] font-semibold ${'text-fog'}`} numberOfLines={1}>
+                  <Text className="text-[15px] font-semibold text-fog" numberOfLines={1}>
                     {track.title}
                   </Text>
                   <Text className="text-[13px] text-muted" numberOfLines={1}>
                     {track.artist}
                   </Text>
                 </View>
-                <Text className="font-mono text-[12px] text-muted">{formatTime(track.durationMs)}</Text>
+                <Pressable
+                  onPress={() => enqueue(track)}
+                  disabled={busy}
+                  className="p-2"
+                  accessibilityRole="button"
+                  accessibilityLabel={inQueue ? 'Already in queue' : 'Add to queue'}
+                >
+                  <ListPlus size={20} color={inQueue ? '#8A93A6' : '#E8ECF1'} />
+                </Pressable>
               </Pressable>
             );
           })}
