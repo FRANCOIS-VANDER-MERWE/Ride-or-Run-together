@@ -315,6 +315,11 @@ export class AppleMusicProvider implements MusicProvider {
         restoreProcessGlobal();
         return null;
       }
+      // Success path: restore the global too. Every failure path above
+      // restores it; without this the app keeps running with `process`
+      // hidden and NativeWind's wrap-jsx crashes reading process.env
+      // on the next render.
+      restoreProcessGlobal();
       return this.kit;
     } catch (err) {
       this.kitError = err instanceof Error ? err.message : String(err);
@@ -398,6 +403,9 @@ export class AppleMusicProvider implements MusicProvider {
           `MusicKit could not load. ${this.kitError ?? 'No detail was reported by the library.'}`
         );
       }
+      // loadKitOnce restored `process` on success; hide it again for
+      // authorize(), which MusicKit also runs without it in scope.
+      hideProcessGlobal();
       await kit.authorize();
       // Load, configure, and authorize all happened with no `process`
       // global in scope (see hideProcessGlobal). Restore it now so the

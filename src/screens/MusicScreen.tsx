@@ -4,7 +4,9 @@
  * Currently Playing card with a live progress bar, plus a local solo
  * queue of the songs still to come. The song that is playing is never
  * in the queue: it leaves the list the moment it starts.
- * No DJ, no pack publishing, no session tracking.
+ * Piece three adds saved playlists: the list, create, detail, and Add
+ * Songs, all against the same local queue. No DJ, no pack publishing,
+ * no session tracking.
  * Step 2 (connect) already lives elsewhere: the header shows the
  * connection status and opens Profile with the connect modal.
  */
@@ -29,6 +31,16 @@ import {
   PlaybackSnapshot,
   ProviderError,
 } from '../music/types';
+import { useAuth } from '../auth/AuthProvider';
+import {
+  countPlaylistTracks,
+  createPlaylist,
+  fetchMyPlaylists,
+} from '../services/musicDataService';
+import type { PlaylistRow } from '../services/database.types';
+import PlaylistDetailScreen from './PlaylistDetailScreen';
+import PlaylistCreateScreen from './PlaylistCreateScreen';
+import AddSongsScreen from './AddSongsScreen';
 
 function formatTime(ms: number | null | undefined): string {
   if (!ms || ms < 0) return '0:00';
@@ -47,6 +59,12 @@ const KIND_LABELS: Record<PlaybackKind, string> = {
 /** Identity for dedup and row keys: the same key the result rows use. */
 const trackKey = (track: CanonicalTrack) =>
   track.providerIds.apple ?? track.isrc ?? track.title;
+
+type MusicView =
+  | { kind: 'home' }
+  | { kind: 'detail'; playlist: PlaylistRow }
+  | { kind: 'create' }
+  | { kind: 'addSongs'; playlist: PlaylistRow };
 
 export default function MusicScreen({
   onOpenMusicAccount,
@@ -70,7 +88,10 @@ export default function MusicScreen({
       .then((s) => {
         if (live) setAppleConnected(!!s.isConnected);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (live) setAuthReady(true);
+      });
     return () => {
       live = false;
     };
@@ -87,6 +108,21 @@ export default function MusicScreen({
   const [error, setError] = useState<string | null>(null);
   const [barWidth, setBarWidth] = useState(260);
 
+  // --- saved playlists (piece three) ---
+  const { user } = useAuth();
+  const userId = user?.id;
+  const [view, setView] = useState<MusicView>({ kind: 'home' });
+  const [playlists, setPlaylists] = useState<PlaylistRow[]>([]);
+  const [playlistCounts, setPlaylistCounts] = useState<Record<string, number>>(
+    {}
+  );
+  const [playlistsLoading, setPlaylistsLoading] = useState(false);
+  // True once getAuthState() has settled. The playlist fetch waits for
+  // it: on web, getAuthState() loads MusicKit, which hides the Expo
+  // `process` global while it configures, and a setState landing in
+  // that window crashes NativeWind's wrap-jsx reading process.env.
+  const [authReady, setAuthReady] = useState(false);
+
   // runSessionAudio serializes native audio commands; here "current"
   // just means this screen is still mounted.
   const mountedRef = useRef(true);
@@ -96,6 +132,37 @@ export default function MusicScreen({
       mountedRef.current = false;
     };
   }, []);
+
+  // Load the user's playlists on mount, and again whenever the home
+  // view comes back (a create / rename / delete may have changed it).
+  useEffect(() => {
+    if (!userId || view.kind !== 'home' || !authReady) return;
+    let live = true;
+    setPlaylistsLoading(true);
+    (async () => {
+      try {
+        const rows = await fetchMyPlaylists(userId);
+        if (!live) return;
+        setPlaylists(rows);
+        const counts: Record<string, number> = {};
+        for (const row of rows) {
+          try {
+            counts[row.playlist_id] = await countPlaylistTracks(row.playlist_id);
+          } catch {
+            counts[row.playlist_id] = 0;
+          }
+        }
+        if (live) setPlaylistCounts(counts);
+      } catch {
+        // The list stays empty; the empty state covers it.
+      } finally {
+        if (live) setPlaylistsLoading(false);
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [userId, view.kind, authReady]);
 
   // Search field ref, so clearing can hand the keyboard straight back.
   const inputRef = useRef<TextInputInstance>(null);
@@ -179,6 +246,119 @@ export default function MusicScreen({
       return;
     }
     setQueue([...queue, track]);
+  };
+
+  /** Insert tracks right after the song playing now, keeping the rest
+   * of the queue behind them. Tracks already queued or playing are
+   * skipped, never duplicated — including a track that appears twice
+   * in the list being inserted. */
+  const insertAfterCurrent = (tracks: CanonicalTrack[]) => {
+    const seen = new Set(queue.map(trackKey));
+    if (currTrack) seen.add(trackKey(currTrack));
+    const fresh: CanonicalTrack[] = [];
+    for (const t of tracks) {
+      const key = trackKey(t);
+      if (!seen.has(key)) {
+        seen.add(key);
+        fresh.push(t);
+      }
+    }
+    if (fresh.length > 0) setQueue([...fresh, ...queue]);
+  };
+
+  /** Play a playlist from the top: the first track plays now, the rest
+   * go right after it, and the existing queue stays behind them. */
+  const playAll = (tracks: CanonicalTrack[]) => {
+    if (tracks.length === 0) return;
+    const [first, ...rest] = tracks;
+    insertAfterCurrent(rest);
+    void playTrack(first);
+  };
+
+  /** Insert a whole playlist after the song playing now. When nothing
+   * is playing, the first song starts now instead of only ordering. */
+  const playNextAll = (tracks: CanonicalTrack[]) => {
+    if (tracks.length === 0) return;
+    if (!currTrack) {
+      void playAll(tracks);
+      return;
+    }
+    insertAfterCurrent(tracks);
+  };
+
+  /** Append a whole playlist to the end of the queue. When nothing is
+   * playing, the first song starts now and the rest append behind it. */
+  const queueAll = (tracks: CanonicalTrack[]) => {
+    if (tracks.length === 0) return;
+    if (!currTrack) {
+      const [first, ...rest] = tracks;
+      const seen = new Set(queue.map(trackKey));
+      seen.add(trackKey(first));
+      const fresh: CanonicalTrack[] = [];
+      for (const t of rest) {
+        const key = trackKey(t);
+        if (!seen.has(key)) {
+          seen.add(key);
+          fresh.push(t);
+        }
+      }
+      if (fresh.length > 0) setQueue([...queue, ...fresh]);
+      void playTrack(first);
+      return;
+    }
+    const seen = new Set(queue.map(trackKey));
+    seen.add(trackKey(currTrack));
+    const fresh: CanonicalTrack[] = [];
+    for (const t of tracks) {
+      const key = trackKey(t);
+      if (!seen.has(key)) {
+        seen.add(key);
+        fresh.push(t);
+      }
+    }
+    if (fresh.length > 0) setQueue([...queue, ...fresh]);
+  };
+
+  /** Insert one song after the song playing now. When nothing is
+   * playing, it starts now. */
+  const playNext = (track: CanonicalTrack) => {
+    if (!currTrack) {
+      void playTrack(track);
+      return;
+    }
+    insertAfterCurrent([track]);
+  };
+
+  /** Remove one song from the queue. Playback is never touched: the
+   * song playing now is never in the queue. */
+  const removeFromQueue = (track: CanonicalTrack) => {
+    setQueue((prev) => prev.filter((q) => trackKey(q) !== trackKey(track)));
+  };
+
+  /** Empty the queue. Playback is never touched. */
+  const clearQueue = () => {
+    setQueue([]);
+  };
+
+  /** Create a playlist, then open its detail so songs can be added. */
+  const handleCreatePlaylist = async (name: string) => {
+    if (!userId) throw new Error('Sign in to create a playlist.');
+    const row = await createPlaylist(userId, { name });
+    setView({ kind: 'detail', playlist: row });
+  };
+
+  /** Keep the open detail's title in step after an inline rename. */
+  const handleRenamePlaylist = (name: string) => {
+    setView((prev) =>
+      prev.kind === 'detail'
+        ? { kind: 'detail', playlist: { ...prev.playlist, name } }
+        : prev
+    );
+  };
+
+  /** After a delete, back to home; the list refetches on arrival. */
+  const handleDeletePlaylist = () => {
+    setView({ kind: 'home' });
   };
 
   const playTrackRef = useRef(playTrack);
@@ -292,6 +472,33 @@ export default function MusicScreen({
           <Text className="text-[13px] text-muted">›</Text>
         </Pressable>
       </View>
+      {view.kind === 'detail' ? (
+        <PlaylistDetailScreen
+          playlist={view.playlist}
+          onBack={() => setView({ kind: 'home' })}
+          onAddSongs={() => setView({ kind: 'addSongs', playlist: view.playlist })}
+          onPlayTrack={(track) => void playTrack(track)}
+          onPlayAll={playAll}
+          onPlayNextAll={playNextAll}
+          onQueueAll={queueAll}
+          onPlayNext={playNext}
+          onEnqueue={enqueue}
+          onRename={handleRenamePlaylist}
+          onDeletePlaylist={handleDeletePlaylist}
+        />
+      ) : view.kind === 'create' ? (
+        <PlaylistCreateScreen
+          onBack={() => setView({ kind: 'home' })}
+          onCreate={handleCreatePlaylist}
+        />
+      ) : view.kind === 'addSongs' ? (
+        <AddSongsScreen
+          playlist={view.playlist}
+          onBack={() => setView({ kind: 'detail', playlist: view.playlist })}
+          onPreview={(track) => void playTrack(track)}
+        />
+      ) : (
+        <>
       <View className="rounded-2xl bg-panel border border-line p-5">
         <Text className="font-mono text-[12px] font-bold text-volt">CURRENTLY PLAYING</Text>
         {!currTrack ? (
@@ -370,7 +577,17 @@ export default function MusicScreen({
         {queue.length > 0 ? (
           <>
             <View className="mt-4 h-px bg-line" />
-            <Text className="mt-4 font-mono text-[12px] font-bold text-volt">QUEUE</Text>
+            <View className="mt-4 flex-row items-center justify-between">
+              <Text className="font-mono text-[12px] font-bold text-volt">QUEUE</Text>
+              <Pressable
+                onPress={clearQueue}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Clear queue"
+              >
+                <Text className="text-[12px] font-semibold text-muted">Clear All</Text>
+              </Pressable>
+            </View>
             <View className="mt-2">
               {queue.map((track) => {
                 return (
@@ -395,6 +612,14 @@ export default function MusicScreen({
                         {track.artist}
                       </Text>
                     </View>
+                    <Pressable
+                      onPress={() => removeFromQueue(track)}
+                      className="p-2"
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove ${track.title} from queue`}
+                    >
+                      <X size={20} color="#8A93A6" />
+                    </Pressable>
                   </Pressable>
                 );
               })}
@@ -475,15 +700,47 @@ export default function MusicScreen({
       ) : null}
       <View className="rounded-2xl bg-panel border border-line p-5">
         <Text className="font-mono text-[12px] font-bold text-accent">SAVED PLAYLISTS</Text>
-        <View className="h-16 items-center justify-center">
-          <Text className="text-muted">No saved playlists, create one to get started</Text>
-        </View>
+        {playlistsLoading ? (
+          <View className="items-center justify-center py-4">
+            <Text className="text-muted">Loading playlists…</Text>
+          </View>
+        ) : playlists.length === 0 ? (
+          <View className="h-16 items-center justify-center">
+            <Text className="text-muted">No saved playlists, create one to get started</Text>
+          </View>
+        ) : (
+          <View className="mt-2">
+            {playlists.map((playlist) => {
+              const count = playlistCounts[playlist.playlist_id] ?? 0;
+              return (
+                <Pressable
+                  key={playlist.playlist_id}
+                  onPress={() => setView({ kind: 'detail', playlist })}
+                  className="flex-row items-center gap-3 rounded-xl py-2.5"
+                >
+                  <View className="flex-1">
+                    <Text className="text-[15px] font-semibold text-fog" numberOfLines={1}>
+                      {playlist.name}
+                    </Text>
+                    <Text className="text-[13px] text-muted">
+                      {count} {count === 1 ? 'song' : 'songs'}
+                    </Text>
+                  </View>
+                  <Text className="text-[16px] text-muted">›</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
       </View>
       <Pressable
+        onPress={() => setView({ kind: 'create' })}
         className="items-center rounded-2xl bg-ink border border-line p-5"
       >
         <Text className="text-[14px] text-fog font-semibold">+ Create Playlist</Text>
       </Pressable>
+        </>
+      )}
     </ScrollView>
   );
 }

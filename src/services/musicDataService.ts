@@ -10,6 +10,7 @@
  * and session_playback_state for live updates.
  */
 import { requireSupabase } from './supabaseClient';
+import type { CanonicalTrack } from '../music/types';
 import type {
   MusicProviderId,
   PlaylistRow,
@@ -152,6 +153,75 @@ export async function addTrackToPlaylist(
   if (error) {
     throw new Error(`[Supabase] addTrackToPlaylist: ${error.message}`);
   }
+}
+
+export async function renamePlaylist(
+  playlistId: string,
+  name: string
+): Promise<void> {
+  const db = requireSupabase();
+  const { error } = await db
+    .from('playlists')
+    .update({ name })
+    .eq('playlist_id', playlistId);
+  if (error) throw new Error(`[Supabase] renamePlaylist: ${error.message}`);
+}
+
+/** The playlist's tracks go with it (playlist_tracks is ON DELETE CASCADE). */
+export async function deletePlaylist(playlistId: string): Promise<void> {
+  const db = requireSupabase();
+  const { error } = await db
+    .from('playlists')
+    .delete()
+    .eq('playlist_id', playlistId);
+  if (error) throw new Error(`[Supabase] deletePlaylist: ${error.message}`);
+}
+
+export async function removeTrackFromPlaylist(
+  playlistId: string,
+  trackId: string
+): Promise<void> {
+  const db = requireSupabase();
+  const { error } = await db
+    .from('playlist_tracks')
+    .delete()
+    .eq('playlist_id', playlistId)
+    .eq('track_id', trackId);
+  if (error) {
+    throw new Error(`[Supabase] removeTrackFromPlaylist: ${error.message}`);
+  }
+}
+
+export async function countPlaylistTracks(playlistId: string): Promise<number> {
+  const db = requireSupabase();
+  const { count, error } = await db
+    .from('playlist_tracks')
+    .select('*', { count: 'exact', head: true })
+    .eq('playlist_id', playlistId);
+  if (error) {
+    throw new Error(`[Supabase] countPlaylistTracks: ${error.message}`);
+  }
+  return count ?? 0;
+}
+
+/**
+ * A catalog row becomes a playable track. The catalog has no ISRC, so
+ * the provider ID carries identity (trackKey reads it first).
+ */
+export function trackRowToCanonical(row: TrackRow): CanonicalTrack {
+  return {
+    isrc: '',
+    title: row.title,
+    artist: row.artist,
+    album: row.album ?? undefined,
+    artworkUrl: row.artwork_url ?? undefined,
+    durationMs: row.duration_ms ?? 0,
+    bpm: null,
+    providerIds:
+      row.provider === 'apple_music'
+        ? { apple: row.provider_track_id }
+        : { spotify: row.provider_track_id },
+  };
 }
 
 export async function fetchSessionQueue(
