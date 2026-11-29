@@ -98,17 +98,31 @@ function shortCoords(p: Pt): string {
   return `${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}`;
 }
 
+export interface PlannerInitial {
+  name?: string;
+  start?: Pt | null;
+  end?: Pt | null;
+}
+
 export default function RoutePlanner({
   onSave,
   onCancel,
+  onSaveAndCreateSession,
+  initial,
+  saveLabel = 'Save and attach route',
 }: {
   onSave: (route: PlannedRoute) => Promise<void>;
   onCancel: () => void;
+  onSaveAndCreateSession?: (route: PlannedRoute) => Promise<void>;
+  initial?: PlannerInitial;
+  saveLabel?: string;
 }) {
-  const [start, setStart] = useState<Pt | null>(null);
-  const [end, setEnd] = useState<Pt | null>(null);
+  const [start, setStart] = useState<Pt | null>(initial?.start ?? null);
+  const [end, setEnd] = useState<Pt | null>(initial?.end ?? null);
   const [waypoints, setWaypoints] = useState<Pt[]>([]);
-  const [active, setActive] = useState<Target>('start');
+  const [active, setActive] = useState<Target>(
+    initial?.start ? (initial?.end ? 'waypoint' : 'end') : 'start'
+  );
   const [alternatives, setAlternatives] = useState<RouteAlt[]>([]);
   const [selectedAlt, setSelectedAlt] = useState(0);
   const [routing, setRouting] = useState(false);
@@ -116,8 +130,8 @@ export default function RoutePlanner({
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<PlaceResult[]>([]);
   const [searching, setSearching] = useState(false);
-  const [name, setName] = useState('');
-  const [center, setCenter] = useState<Pt>(FALLBACK_CENTER);
+  const [name, setName] = useState(initial?.name ?? '');
+  const [center, setCenter] = useState<Pt>(initial?.start ?? FALLBACK_CENTER);
   const [zoom, setZoom] = useState(14);
   const [size, setSize] = useState({ w: 0, h: MAP_H });
   const [saving, setSaving] = useState(false);
@@ -152,8 +166,10 @@ export default function RoutePlanner({
     setCenter(coords[0]);
   };
 
-  // Start centered on the rider if a quick fix is available.
+  // Start centered on the rider if a quick fix is available. Skipped
+  // when editing an existing route: the map starts on the route.
   useEffect(() => {
+    if (initial?.start) return;
     let live = true;
     (async () => {
       try {
@@ -278,7 +294,12 @@ export default function RoutePlanner({
     setCenter(pt);
   };
 
-  const pressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const pressStartRef = useRef<{
+    x: number;
+    y: number;
+    center: Pt;
+    panned: boolean;
+  } | null>(null);
 
   const placeAt = (locationX: number, locationY: number) => {
     const wx = lngToX(center.lng, zoom) - size.w / 2 + locationX;
@@ -290,8 +311,26 @@ export default function RoutePlanner({
     const { locationX, locationY } = e.nativeEvent;
     pressStartRef.current =
       typeof locationX === 'number' && typeof locationY === 'number'
-        ? { x: locationX, y: locationY }
+        ? { x: locationX, y: locationY, center, panned: false }
         : null;
+  };
+
+  // Dragging pans the map: the center follows the drag measured from
+  // where the press began, so a drag never becomes a misplaced point.
+  // A press that barely moves is still a tap and places the point.
+  const handlePressMove = (e: GestureResponderEvent) => {
+    const startAt = pressStartRef.current;
+    if (!startAt) return;
+    const { locationX, locationY } = e.nativeEvent;
+    if (typeof locationX !== 'number' || typeof locationY !== 'number')
+      return;
+    const dx = locationX - startAt.x;
+    const dy = locationY - startAt.y;
+    if (!startAt.panned && Math.abs(dx) <= 8 && Math.abs(dy) <= 8) return;
+    startAt.panned = true;
+    const cx = lngToX(startAt.center.lng, zoom) - dx;
+    const cy = latToY(startAt.center.lat, zoom) - dy;
+    setCenter({ lat: yToLat(cy, zoom), lng: xToLng(cx, zoom) });
   };
 
   const placeAtRef = useRef(placeAt);
@@ -319,12 +358,15 @@ export default function RoutePlanner({
     const startAt = pressStartRef.current;
     pressStartRef.current = null;
     if (typeof locationX !== 'number' || typeof locationY !== 'number') return;
-    // A press that moved is a scroll or drag, not a tap.
+    // A press that panned the map is not a tap. Stamp the responder
+    // time either way so the web click fallback stays out of it.
     if (
       startAt &&
-      (Math.abs(locationX - startAt.x) > 8 ||
+      (startAt.panned ||
+        Math.abs(locationX - startAt.x) > 8 ||
         Math.abs(locationY - startAt.y) > 8)
     ) {
+      lastResponderPlaceRef.current = Date.now();
       return;
     }
     lastResponderPlaceRef.current = Date.now();
@@ -392,27 +434,35 @@ export default function RoutePlanner({
     effectiveEnd !== null &&
     haversineM(start, effectiveEnd) <= 25;
 
-  const handleSave = async () => {
+  const buildPlannedRoute = (): PlannedRoute => ({
+    name:
+      name.trim() ||
+      (start?.label && effectiveEnd?.label
+        ? `${start.label} to ${effectiveEnd.label}`
+        : 'Untitled route'),
+    coords: chosen ? chosen.coords : chain,
+    distanceM: displayDistanceM,
+    estDurationS: Math.round(displayDurationS),
+    isLoop,
+  });
+
+  const runSave = async (
+    action: (route: PlannedRoute) => Promise<void>
+  ) => {
     if (!start || chain.length < 2 || saving) return;
     setSaving(true);
     setError(null);
     try {
-      await onSave({
-        name:
-          name.trim() ||
-          (start.label && effectiveEnd?.label
-            ? `${start.label} to ${effectiveEnd.label}`
-            : 'Untitled route'),
-        coords: chosen ? chosen.coords : chain,
-        distanceM: displayDistanceM,
-        estDurationS: Math.round(displayDurationS),
-        isLoop,
-      });
+      await action(buildPlannedRoute());
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save the route.');
+      setError(
+        err instanceof Error ? err.message : 'Could not save the route.'
+      );
       setSaving(false);
     }
   };
+
+  const handleSave = () => void runSave(onSave);
 
   const renderRow = (opts: {
     rowKey?: string;
@@ -690,6 +740,7 @@ export default function RoutePlanner({
           className="absolute inset-0"
           onStartShouldSetResponder={() => true}
           onResponderGrant={handlePressGrant}
+          onResponderMove={handlePressMove}
           onResponderRelease={handlePressRelease}
         />
         <View className="absolute right-2 top-2 gap-1.5">
@@ -721,8 +772,8 @@ export default function RoutePlanner({
 
       <Text className="text-[12px] text-muted">
         {active === 'waypoint'
-          ? 'Tap the map to add waypoints, or pick the destination row to move B.'
-          : `Tap the map or search to set ${activeLabel}.`}
+          ? 'Tap the map to add waypoints, drag to pan, or pick the destination row to move B.'
+          : `Tap the map or search to set ${activeLabel}. Drag to pan.`}
       </Text>
 
       {start && end && (
@@ -783,11 +834,11 @@ export default function RoutePlanner({
       <View className="flex-row gap-2">
         <Pressable
           className={`flex-1 items-center rounded-[10px] bg-accent py-[10px] ${chain.length < 2 || saving ? 'opacity-50' : ''}`}
-          onPress={() => void handleSave()}
+          onPress={handleSave}
           disabled={chain.length < 2 || saving}
         >
           <Text className="text-[13px] font-extrabold text-ink">
-            {saving ? 'Saving...' : 'Save and attach route'}
+            {saving ? 'Saving...' : saveLabel}
           </Text>
         </Pressable>
         <Pressable
@@ -798,6 +849,17 @@ export default function RoutePlanner({
           <Text className="text-[13px] font-bold text-fog">Cancel</Text>
         </Pressable>
       </View>
+      {onSaveAndCreateSession ? (
+        <Pressable
+          className={`items-center rounded-[10px] border border-line py-[10px] ${chain.length < 2 || saving ? 'opacity-50' : ''}`}
+          onPress={() => void runSave(onSaveAndCreateSession)}
+          disabled={chain.length < 2 || saving}
+        >
+          <Text className="text-[13px] font-bold text-fog">
+            Save &amp; Create a Session →
+          </Text>
+        </Pressable>
+      ) : null}
       {chain.length < 2 ? (
         <Text className="font-mono text-[11px] leading-4 text-warn">
           Two points minimum to save. Tap the map once for the start (A),

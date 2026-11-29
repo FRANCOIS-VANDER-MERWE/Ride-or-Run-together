@@ -91,6 +91,65 @@ export async function createRoute(
   return data;
 }
 
+export async function updateRoute(
+  routeId: string,
+  input: CreateRouteInput
+): Promise<RouteRow> {
+  if (input.coords.length < 2) {
+    throw new Error('A route needs at least two points.');
+  }
+  const db = requireSupabase();
+  const first = input.coords[0];
+  const last = input.coords[input.coords.length - 1];
+  const { data, error } = await db
+    .from('routes')
+    .update({
+      name: input.name,
+      description: input.description ?? null,
+      path: lineStringEwkt(input.coords) as unknown as GeoJsonLineString,
+      start_point: pointEwkt(
+        first.lat,
+        first.lng
+      ) as unknown as GeoJsonPoint,
+      end_point: pointEwkt(last.lat, last.lng) as unknown as GeoJsonPoint,
+      is_loop: input.isLoop ?? false,
+      distance_m: Math.round(input.distanceM),
+      est_duration_s: input.estDurationS ?? null,
+    })
+    .eq('route_id', routeId)
+    .select('*')
+    .single();
+  if (error) throw new Error(`[Supabase] updateRoute: ${error.message}`);
+  return data;
+}
+
+export async function renameRoute(
+  routeId: string,
+  name: string
+): Promise<void> {
+  const db = requireSupabase();
+  const { error } = await db
+    .from('routes')
+    .update({ name })
+    .eq('route_id', routeId);
+  if (error) throw new Error(`[Supabase] renameRoute: ${error.message}`);
+}
+
+/**
+ * Soft delete. Routes carry a deleted_at column and the list queries
+ * filter it out, so deleting stamps the column instead of removing
+ * the row. Sessions that already used the route keep their route_id
+ * and their history.
+ */
+export async function deleteRoute(routeId: string): Promise<void> {
+  const db = requireSupabase();
+  const { error } = await db
+    .from('routes')
+    .update({ deleted_at: new Date().toISOString() })
+    .eq('route_id', routeId);
+  if (error) throw new Error(`[Supabase] deleteRoute: ${error.message}`);
+}
+
 /**
  * Spatial reads can arrive in several wire formats depending on the
  * API path: a GeoJSON object, a GeoJSON string, WKT or EWKT text, or
@@ -164,7 +223,7 @@ function normalizeLineString(value: unknown): GeoJsonLineString {
   return { type: 'LineString', coordinates: decodeSpatial(value, 2) };
 }
 
-function normalizePoint(value: unknown): GeoJsonPoint {
+export function normalizePoint(value: unknown): GeoJsonPoint {
   return { type: 'Point', coordinates: decodeSpatial(value, 1)[0] };
 }
 
