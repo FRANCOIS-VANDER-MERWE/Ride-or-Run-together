@@ -11,6 +11,7 @@
  */
 import React, { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { ChevronLeft } from 'lucide-react-native';
 import { useAuth } from '../auth/AuthProvider';
 import { appleMusicProvider } from '../music/providers/AppleMusicProvider';
@@ -82,14 +83,20 @@ export default function ProfileScreen({
     }
   };
 
+  // The screen renders as an absolutely positioned overlay in App.tsx
+  // (inset-0), which escapes the shell SafeAreaView's padding — absolute
+  // children anchor to the padding box, so without its own safe area
+  // this top bar would sit under the status bar / notch. The bottom
+  // edge matters too: the overlay hides the tab bar, so the home
+  // indicator is the only thing below the Sign Out button.
   return (
-    <View className="flex-1 bg-ink">
+    <SafeAreaView className="flex-1 bg-ink" edges={['top', 'bottom']}>
       {/* Top bar — back returns to the tab underneath. */}
       <View className="flex-row items-center gap-2 border-b border-line px-5 py-3.5">
         <Pressable onPress={onClose} className="p-1" accessibilityLabel="Back">
           <ChevronLeft size={26} color="#E8EAF0" />
         </Pressable>
-        <Text className="text-[17px] font-bold text-fog">Profile</Text>
+        <Text className="text-[17px] font-bold text-fog">Back</Text>
       </View>
 
       <ScrollView className="flex-1 px-5 py-4" contentContainerStyle={{ paddingBottom: 24 }}>
@@ -224,6 +231,6 @@ export default function ProfileScreen({
           </View>
         </View>
       </Modal>
-    </View>
+    </SafeAreaView>
   );
 }
