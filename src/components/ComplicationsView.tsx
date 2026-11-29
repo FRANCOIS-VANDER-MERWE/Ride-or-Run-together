@@ -498,8 +498,10 @@ export default function ComplicationsView({
     };
   }, [sessionId, myId, activityKey]);
 
+  const shareLive = auth.profile?.share_live_location ?? false;
+
   useEffect(() => {
-    if (!isActive || !sessionId || !myId) return;
+    if (!isActive || !sessionId || !myId || !shareLive) return;
     let live = true;
     let handle: LocationSharingHandle | null = null;
     const valid = () => live && activity.live && activityRef.current === activityKey;
@@ -508,7 +510,7 @@ export default function ComplicationsView({
       handle = created;
     }).catch(err => { if (valid()) setGpsNote(err instanceof Error ? err.message : 'GPS unavailable.'); });
     return () => { live = false; void handle?.stop(); };
-  }, [isActive, sessionId, myId, activityKey]);
+  }, [isActive, sessionId, myId, activityKey, shareLive]);
 
   // --- elapsed clock ---
   useEffect(() => {

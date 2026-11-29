@@ -16,6 +16,8 @@ import type {
   UserStatsRow,
 } from './database.types';
 
+export class UsernameTakenError extends Error {}
+
 export async function fetchProfile(userId: string): Promise<ProfileRow | null> {
   const db = requireSupabase();
   const { data, error } = await db
@@ -98,6 +100,7 @@ export async function updateProfile(
     .eq('user_id', userId)
     .select('*')
     .single();
+  if (error?.code === '23505') throw new UsernameTakenError('[Supabase] updateProfile: That username is already taken.');
   if (error) throw new Error(`[Supabase] updateProfile: ${error.message}`);
   return data;
 }

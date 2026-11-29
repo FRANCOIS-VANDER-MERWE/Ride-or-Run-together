@@ -6,17 +6,17 @@
  *
  * Sign Out and the music account connection are wired up. Everything
  * else on this screen is placeholder content from the mockup, to be
- * wired in later steps: username editing, the live-location toggle,
- * and stats. The username itself is real (same source as the header pill).
+ * wired in later steps: stats. The username itself is real (same source as the header pill).
  */
 import React, { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ChevronLeft } from 'lucide-react-native';
 import { useAuth } from '../auth/AuthProvider';
 import { appleMusicProvider } from '../music/providers/AppleMusicProvider';
 import { setMusicOnboardingSeen } from '../music/storage';
 import type { AuthState } from '../music/types';
+import {updateProfile, UsernameTakenError} from '../services/profilesService';
 
 export default function ProfileScreen({
   onClose,
@@ -35,6 +35,82 @@ export default function ProfileScreen({
     setConfirmOpen(false);
     void auth.signOut();
   };
+
+  // --- Username editing. The modal opens pre-filled with the current
+  // username; Save is where the update logic goes.
+  const [usernameModalOpen, setUsernameModalOpen] = useState(false);
+  const [usernameDraft, setUsernameDraft] = useState('');
+  const [usernameError, setUsernameError] = useState<string | null>(null);
+
+  const openUsernameModal = () => {
+    setUsernameDraft(auth.profile?.username ?? '');
+    setUsernameError(null);
+    setUsernameModalOpen(true);
+  };
+
+  const closeUsernameModal = () => {
+    setUsernameModalOpen(false);
+  };
+
+
+
+  const shareLive = auth.profile?.share_live_location ?? false;
+  const [savingShare, setSavingShare] = useState(false);
+  const [shareError, setShareError] = useState<string | null>(null);
+
+  const toggleShareLive = async () => {
+    if (savingShare || !auth.user) return;
+    setSavingShare(true);
+    setShareError(null);
+    
+    try {
+      await updateProfile(auth.user.id, { share_live_location: !shareLive});
+      await auth.refreshProfile();
+    } catch {
+      setShareError('Could not change location sharing. Please try again.');
+    } finally {
+      setSavingShare(false);
+    }
+  } 
+
+
+  const validateUsername = (username: string) => /^[A-Za-z0-9_]{3,15}$/.test(username);
+
+  const [savingUsername, setSavingUsername] = useState(false);
+
+const handleSaveUsername = async () => {
+  if(savingUsername) return;
+  const newUsername = usernameDraft.trim();
+  
+  if(newUsername === '') {
+    setUsernameError('Username cannot be empty.');
+    return; 
+  }
+
+  if(!validateUsername(newUsername)) {
+    setUsernameError('Username must be 3-15 characters long and can only contain letters, numbers, and underscores.');
+    return;
+  }
+  if(newUsername === auth.profile?.username) {
+    closeUsernameModal();
+    return;
+  }
+
+  setSavingUsername(true);
+  setUsernameError(null);
+
+  try {
+    await updateProfile(auth.user!.id, { username: newUsername });
+    await auth.refreshProfile();
+    closeUsernameModal();
+  } catch (err) {
+    setUsernameError(err instanceof UsernameTakenError ? err.message : 'Did not save username. Please try again.');
+  } finally {
+    setSavingUsername(false);
+  }
+}
+
+
 
   // --- Apple Music connection. The provider singleton is the source of
   // truth; this screen reads it fresh on every mount (Profile mounts
@@ -105,16 +181,28 @@ export default function ProfileScreen({
           <Text className="font-mono text-[11px] tracking-[2px] text-accent">PROFILE</Text>
           <View className="mt-3 flex-row items-center justify-between">
             <Text className="text-[24px] font-bold text-fog">@{label.replace(/^@/, '')}</Text>
-            {/* Placeholder: username editing comes in a later step. */}
-            <View className="rounded-full border border-line px-3 py-1.5">
+            {/* Opens the change-username modal below. */}
+            <Pressable
+              onPress={openUsernameModal}
+              className="rounded-full border border-line px-3 py-1.5"
+              accessibilityRole="button"
+              accessibilityLabel="Change username"
+            >
               <Text className="text-[13px] text-fog">✎ username</Text>
-            </View>
+            </Pressable>
           </View>
           <View className="mt-4 flex-row items-center justify-between">
             <Text className="text-[15px] font-semibold text-fog">Share live location</Text>
-            {/* Placeholder: wire to profiles.share_live_location later. */}
-            <Text className="text-[18px] font-bold text-accent">ON</Text>
+            <Switch 
+              value={shareLive}
+              onValueChange={toggleShareLive}
+              disabled={savingShare}
+              thumbColor={shareLive ? '#00FF00' : '#FFFFFF'}
+              trackColor={{ false: '#767577', true: '#81b0ff' }}
+              accessibilityLabel = "Share live location"
+            />
           </View>
+          {shareError ? <Text className="mt-2 text-[13px] text-danger">{shareError}</Text> : null}
           {/* Placeholder: wire Member since to profiles.created_at later. */}
           <Text className="mt-3 text-[13px] text-muted">Member since Nov 2026 · Last active just now</Text>
         </View>
@@ -195,6 +283,53 @@ export default function ProfileScreen({
         </View>
       </Modal>
 
+      {/* Change username — same custom-modal pattern as sign-out. Opened
+          from the ✎ username pill in the PROFILE card. */}
+      <Modal transparent visible={usernameModalOpen} animationType="fade" onRequestClose={closeUsernameModal}>
+        <View className="flex-1 items-center justify-center">
+          <Pressable
+            className="absolute inset-0"
+            style={{ backgroundColor: 'rgba(4,6,8,0.65)' }}
+            onPress={closeUsernameModal}
+          />
+          <View className="w-[420px] max-w-[90%] rounded-2xl border border-line bg-panel p-6">
+            <View className="flex-row items-center justify-between">
+              <Text className="text-[20px] font-bold text-fog">Change username</Text>
+              <Pressable onPress={closeUsernameModal} className="p-1">
+                <Text className="text-[22px] leading-none text-muted">×</Text>
+              </Pressable>
+            </View>
+            <TextInput
+              className="mt-4 rounded-xl border border-line bg-panel2 px-4 py-3 text-[16px] text-fog"
+              value={usernameDraft}
+              onChangeText={setUsernameDraft}
+              onSubmitEditing={handleSaveUsername}
+              placeholder="New username"
+              placeholderTextColor="#8A93A6"
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoFocus
+              returnKeyType="done"
+              accessibilityLabel="New username"
+            />
+            {usernameError ? (
+              <Text className="mt-2 text-[13px] leading-5 text-danger">{usernameError}</Text>
+            ) : null}
+            <View className="mt-6 flex-row gap-3">
+              <Pressable
+                onPress={closeUsernameModal}
+                className="flex-1 items-center rounded-xl border border-line bg-panel2 py-3.5"
+              >
+                <Text className="text-[16px] font-semibold text-fog">Cancel</Text>
+              </Pressable>
+              <Pressable onPress={handleSaveUsername} className="flex-1 items-center rounded-xl bg-volt py-3.5">
+                <Text className="text-[16px] font-bold text-ink">Save</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
       {/* Apple Music connect / disconnect — same custom-modal pattern as
           sign-out. Opened from the MUSIC ACCOUNTS status line, or from
           the MUSIC tab, which opens Profile with this modal already open. */}
@@ -234,3 +369,4 @@ export default function ProfileScreen({
     </SafeAreaView>
   );
 }
+
