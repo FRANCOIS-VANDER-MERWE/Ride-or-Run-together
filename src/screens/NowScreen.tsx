@@ -50,7 +50,11 @@ import {
   fetchSessionQueue,
 } from '../services/musicDataService';
 import { fetchFriends, type FriendWithProfile } from '../services/friendsService';
-import { isSupabaseConfigured } from '../services/supabaseClient';
+import {
+  isSupabaseConfigured,
+  subscribeToTableChanges,
+  supabase,
+} from '../services/supabaseClient';
 import type {
   RideSessionRow,
   RouteRow,
@@ -419,9 +423,12 @@ export default function NowScreen({
     names: Map<string, string>;
     route: RouteRow | null;
     meetLabel: string | null;
+  } | null>(null);
+  const [lobbyMusic, setLobbyMusic] = useState<{
     queuedCount: number;
     djName: string | null;
   } | null>(null);
+  const [musicTick, setMusicTick] = useState(0);
   const [lobbyError, setLobbyError] = useState<string | null>(null);
   const [lobbyTick, setLobbyTick] = useState(0);
   const [showInvitePanel, setShowInvitePanel] = useState(false);
@@ -437,13 +444,11 @@ export default function NowScreen({
     void (async () => {
       try {
         const session = activeSession!;
-        const [participants, route, playback, queue] = await Promise.all([
+        const [participants, route] = await Promise.all([
           fetchParticipants(lobbyId),
           session.route_id
             ? fetchRoute(session.route_id).catch(() => null)
             : Promise.resolve(null),
-          fetchPlaybackState(lobbyId).catch(() => null),
-          fetchSessionQueue(lobbyId).catch(() => []),
         ]);
         const names = new Map<string, string>();
         await Promise.all(
@@ -452,11 +457,6 @@ export default function NowScreen({
             if (prof) names.set(p.user_id, prof.username);
           })
         );
-        let djName: string | null = null;
-        if (playback?.dj_user_id) {
-          const dj = await fetchProfile(playback.dj_user_id).catch(() => null);
-          djName = dj?.username ?? null;
-        }
         const mp = meetupPoint(session);
         const meetLabel = mp ? await reverseGeocode(mp) : null;
         if (!cancelled) {
@@ -465,10 +465,6 @@ export default function NowScreen({
             names,
             route,
             meetLabel,
-            queuedCount: queue.filter(
-              (q) => q.status === 'queued' || q.status === 'playing'
-            ).length,
-            djName,
           });
           setLobbyError(null);
         }
@@ -484,6 +480,58 @@ export default function NowScreen({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lobbyId, lobbyTick]);
+
+  // The lobby music line is its own slice with its own reloads, and
+  // it subscribes to the shared queue and playback tables: when the
+  // DJ queues or plays something from the Music tab, this line moves
+  // on its own instead of waiting for a manual refresh.
+  useEffect(() => {
+    if (!lobbyId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [playback, queue] = await Promise.all([
+          fetchPlaybackState(lobbyId).catch(() => null),
+          fetchSessionQueue(lobbyId).catch(() => []),
+        ]);
+        let djName: string | null = null;
+        if (playback?.dj_user_id) {
+          const dj = await fetchProfile(playback.dj_user_id).catch(() => null);
+          djName = dj?.username ?? null;
+        }
+        if (!cancelled) {
+          setLobbyMusic({
+            queuedCount: queue.filter(
+              (q) => q.status === 'queued' || q.status === 'playing'
+            ).length,
+            djName,
+          });
+        }
+      } catch {
+        // The line just stays as it was; the rest of the lobby loads.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [lobbyId, musicTick]);
+
+  useEffect(() => {
+    if (!lobbyId) return;
+    const bump = () => setMusicTick((t) => t + 1);
+    const queueCh = subscribeToTableChanges('session_queue', {
+      sessionId: lobbyId,
+      onChange: bump,
+    });
+    const playbackCh = subscribeToTableChanges('session_playback_state', {
+      sessionId: lobbyId,
+      onChange: bump,
+    });
+    return () => {
+      if (queueCh && supabase) void supabase.removeChannel(queueCh);
+      if (playbackCh && supabase) void supabase.removeChannel(playbackCh);
+    };
+  }, [lobbyId]);
 
   useEffect(() => {
     if (!showInvitePanel || !myId) return;
@@ -903,13 +951,13 @@ export default function NowScreen({
           ))}
         </View>
 
-        {d && (
+        {lobbyMusic && (
           <Text className="rounded-xl border border-line bg-panel px-3 py-2.5 text-[13px] text-muted">
             ♪{' '}
-            {d.queuedCount > 0
-              ? `Queue · ${d.queuedCount} track${d.queuedCount === 1 ? '' : 's'}`
+            {lobbyMusic.queuedCount > 0
+              ? `Queue · ${lobbyMusic.queuedCount} track${lobbyMusic.queuedCount === 1 ? '' : 's'}`
               : 'No tracks queued yet'}
-            {d.djName ? ` · DJ @${d.djName}` : ''}
+            {lobbyMusic.djName ? ` · DJ @${lobbyMusic.djName}` : ''}
           </Text>
         )}
 

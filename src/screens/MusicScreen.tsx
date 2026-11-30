@@ -36,7 +36,11 @@ import {
   countPlaylistTracks,
   createPlaylist,
   fetchMyPlaylists,
+  publishNowPlaying,
+  updatePlaybackState,
+  type ProviderTrackInput,
 } from '../services/musicDataService';
+import { useActiveSession } from '../session/ActiveSessionContext';
 import type { PlaylistRow } from '../services/database.types';
 import PlaylistDetailScreen from './PlaylistDetailScreen';
 import PlaylistCreateScreen from './PlaylistCreateScreen';
@@ -111,6 +115,9 @@ export default function MusicScreen({
   // --- saved playlists (piece three) ---
   const { user } = useAuth();
   const userId = user?.id;
+  const { activeSession } = useActiveSession();
+  const [packNote, setPackNote] = useState<string | null>(null);
+  const lastPublishedRef = useRef<string | null>(null);
   const [view, setView] = useState<MusicView>({ kind: 'home' });
   const [playlists, setPlaylists] = useState<PlaylistRow[]>([]);
   const [playlistCounts, setPlaylistCounts] = useState<Record<string, number>>(
@@ -207,6 +214,45 @@ export default function MusicScreen({
     }
   };
 
+  // Pack publishing: in a session, what this rider plays is what
+  // the pack hears. The shared playback state is what the NOW
+  // screens read, so publishing here is what makes their music
+  // widgets move. With no session this stays a solo player and
+  // nothing is published. Publish failures surface as a note under
+  // the player instead of failing silently.
+  const publishToPack = (track: CanonicalTrack) => {
+    const sessionId = activeSession?.session_id;
+    if (!sessionId || !userId) return;
+    const providerTrackId =
+      track.providerIds.apple ??
+      (track.isrc ? `isrc:${track.isrc}` : `manual-${Date.now()}`);
+    const key = `${sessionId}:${providerTrackId}`;
+    if (lastPublishedRef.current === key) return;
+    lastPublishedRef.current = key;
+    const input: ProviderTrackInput = {
+      provider: 'apple_music',
+      providerTrackId,
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      durationMs: track.durationMs,
+      artworkUrl: track.artworkUrl,
+    };
+    void publishNowPlaying(sessionId, userId, input, () => mountedRef.current)
+      .then(() => {
+        if (mountedRef.current)
+          setPackNote(`Playing for the pack: ${track.title}`);
+      })
+      .catch((err: unknown) => {
+        lastPublishedRef.current = null;
+        if (mountedRef.current) {
+          setPackNote(
+            `Pack sync: ${err instanceof Error ? err.message : 'could not publish that track.'}`
+          );
+        }
+      });
+  };
+
   const playTrack = async (track: CanonicalTrack) => {
     if (!mountedRef.current) return;
     setBusy(true);
@@ -218,6 +264,7 @@ export default function MusicScreen({
           await appleMusicProvider.playTrack(track, 0);
           if (!mountedRef.current) return;
           setCurrTrack(track);
+          publishToPack(track);
           // The song that starts playing leaves the queue: the queue
           // holds only the songs still to come, in order.
           setQueue((prev) => prev.filter((t) => trackKey(t) !== trackKey(track)));
@@ -414,6 +461,26 @@ export default function MusicScreen({
           if (!mountedRef.current) return;
           const snap = await appleMusicProvider.getSnapshot();
           if (mountedRef.current) setCurrSnapshot(snap);
+          if (activeSession && userId) {
+            void updatePlaybackState(activeSession.session_id, {
+              is_playing: !playing,
+              dj_user_id: userId,
+            })
+              .then(() => {
+                if (mountedRef.current) {
+                  setPackNote(
+                    playing ? 'Paused for the pack' : 'Resumed for the pack'
+                  );
+                }
+              })
+              .catch((err: unknown) => {
+                if (mountedRef.current) {
+                  setPackNote(
+                    `Pack sync: ${err instanceof Error ? err.message : 'could not mirror that to the pack.'}`
+                  );
+                }
+              });
+          }
         }
       );
     } catch (err) {
@@ -574,6 +641,9 @@ export default function MusicScreen({
             </View>
           </View>
         )}
+        {packNote ? (
+          <Text className="mt-3 text-[12px] leading-5 text-muted">{packNote}</Text>
+        ) : null}
         {queue.length > 0 ? (
           <>
             <View className="mt-4 h-px bg-line" />
