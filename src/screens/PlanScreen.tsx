@@ -530,8 +530,9 @@ export default function PlanScreen({
 
   const renderHome = () => (
     <>
-      <Kicker>PLAN · SAVED ROUTES</Kicker>
-      <Text className="text-[28px] font-bold text-fog">Plan</Text>
+      <View className="h-8 flex-row items-center justify-between">
+        <Text className="font-mono text-[16px] tracking-[2px] text-muted">PLAN · SAVED ROUTES</Text>
+      </View>
 
       {inSession && (
         <View className="gap-1 rounded-2xl border border-warn bg-panel p-4">
@@ -1323,7 +1324,7 @@ export default function PlanScreen({
 
   return (
     <ScrollView className="flex-1 bg-ink">
-      <View className="gap-4 px-5 py-6">
+      <View className="gap-4 px-4 py-4">
         {view.kind === 'home' && renderHome()}
         {view.kind === 'detail' && renderDetail()}
         {view.kind === 'plannerNew' && renderPlannerNew()}
