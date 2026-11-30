@@ -39,6 +39,7 @@ import {
   fetchPlaybackState,
   fetchSessionQueueWithTracks,
   publishNowPlaying,
+  setQueueItemStatus,
   updatePlaybackState,
   type ProviderTrackInput,
 } from '../services/musicDataService';
@@ -592,6 +593,87 @@ export default function MusicScreen({
     return unsub;
   }, [queue]);
 
+  // Controls for the pack card, shown when the pack has a current
+  // track but nothing is loaded on this phone (a stale state after a
+  // restart is the common case). Play and pause drive the shared
+  // playback state like the ride screen's music bar does, and play
+  // also starts the track locally so this phone hears it. Skip
+  // advances the shared queue, preserving the current DJ; followers
+  // chase the new item through their own subscriptions.
+  const handlePackToggle = async () => {
+    if (!packNow || !activeSession || !userId) return;
+    const sessionId = activeSession.session_id;
+    const dj = packNow.djId ?? userId;
+    try {
+      if (packNow.isPlaying) {
+        await updatePlaybackState(sessionId, {
+          is_playing: false,
+          dj_user_id: dj,
+        });
+        await runSessionAudio(
+          () => mountedRef.current,
+          async () => {
+            await appleMusicProvider.pause();
+            const snap = await appleMusicProvider.getSnapshot();
+            if (mountedRef.current) setCurrSnapshot(snap);
+          }
+        ).catch(() => {});
+        if (mountedRef.current) setPackNote('Paused for the pack');
+      } else {
+        await updatePlaybackState(sessionId, {
+          is_playing: true,
+          dj_user_id: dj,
+        });
+        if (packNow.resolvable) {
+          const providerId = packNow.track.providerIds.apple;
+          if (providerId) {
+            suppressPublishKeyRef.current = `${sessionId}:${providerId}`;
+          }
+          await playTrackRef.current(packNow.track);
+        }
+        if (mountedRef.current) setPackNote('Playing for the pack');
+      }
+    } catch (e) {
+      if (mountedRef.current) {
+        setPackNote(
+          `Pack control failed: ${e instanceof Error ? e.message : String(e)}`
+        );
+      }
+    }
+  };
+
+  const handlePackSkip = async () => {
+    if (!packNow || !activeSession || !userId) return;
+    const sessionId = activeSession.session_id;
+    try {
+      const entries = await fetchSessionQueueWithTracks(sessionId);
+      const next = entries.find((e) => e.item.status === 'queued');
+      if (!next) {
+        if (mountedRef.current) setPackNote('Nothing else is queued.');
+        return;
+      }
+      if (packNow.itemId) {
+        await setQueueItemStatus(packNow.itemId, 'played');
+      }
+      await setQueueItemStatus(next.item.queue_item_id, 'playing');
+      await updatePlaybackState(sessionId, {
+        current_item_id: next.item.queue_item_id,
+        is_playing: true,
+        position_ms: 0,
+        dj_user_id: packNow.djId ?? userId,
+      });
+      if (mountedRef.current) {
+        setPackNote(`Up next: ${next.track?.title ?? 'queued track'}`);
+      }
+    } catch (e) {
+      if (mountedRef.current) {
+        setPackNote(
+          `Skip failed: ${e instanceof Error ? e.message : String(e)}`
+        );
+      }
+    }
+  };
+
   const handleToggle = async () => {
     if (!currTrack) return;
     const playing = currSnapshot?.isPlaying ?? false;
@@ -736,13 +818,32 @@ export default function MusicScreen({
                 </Text>
               </View>
             </View>
-            <Text className="mt-2 text-[12px] leading-5 text-muted">
-              {packNow.resolvable
-                ? packNow.isPlaying
-                  ? 'The pack is playing this, and this tab follows it while it is open. If it has not started here, press play on the ride screen.'
-                  : 'The pack is paused on this track. Pressing play on the ride screen resumes it for the pack.'
-                : 'This track was added by hand, so this phone cannot play it. It plays on the phone that queued it.'}
-            </Text>
+            {packNow.resolvable ? (
+              <View className="mt-3 flex-row items-center justify-center gap-8">
+                <Pressable
+                  onPress={() => void handlePackToggle()}
+                  className="h-12 w-12 items-center justify-center rounded-full bg-volt"
+                  accessibilityLabel={packNow.isPlaying ? 'Pause the pack' : 'Play for the pack'}
+                >
+                  {packNow.isPlaying ? (
+                    <Pause size={22} color="#0A0C10" />
+                  ) : (
+                    <Play size={22} color="#0A0C10" />
+                  )}
+                </Pressable>
+                <Pressable
+                  onPress={() => void handlePackSkip()}
+                  className="p-2"
+                  accessibilityLabel="Skip to next in pack queue"
+                >
+                  <SkipForward size={22} color="#E8ECF1" />
+                </Pressable>
+              </View>
+            ) : (
+              <Text className="mt-2 text-[12px] leading-5 text-muted">
+                Added by hand, so this phone cannot play it.
+              </Text>
+            )}
           </View>
         ) : !currTrack ? (
           <View className="h-16 items-center justify-center">

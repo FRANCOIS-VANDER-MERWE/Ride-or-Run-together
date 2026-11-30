@@ -267,12 +267,22 @@ export class AppleMusicProvider implements MusicProvider {
     hideProcessGlobal();
     try {
       if (!window.MusicKit?.configure) {
+        let loadErrorDetail: string | null = null;
         const scriptReady = new Promise<boolean>((resolve) => {
           const onLoaded = () => {
             cleanup();
             resolve(true);
           };
-          const onError = () => {
+          const onError = (ev?: Event | string) => {
+            if (typeof ev === 'string' && ev) loadErrorDetail = ev;
+            const detail = (ev as CustomEvent | undefined)?.detail;
+            if (detail) {
+              loadErrorDetail =
+                typeof detail === 'string'
+                  ? detail
+                  : ((detail as { message?: string }).message ??
+                    JSON.stringify(detail));
+            }
             cleanup();
             resolve(false);
           };
@@ -291,14 +301,19 @@ export class AppleMusicProvider implements MusicProvider {
           const existing = document.querySelector(
             'script[src="https://js-cdn.music.apple.com/musickit/v3/musickit.js"]'
           );
-          if (!existing) {
-            const script = document.createElement('script');
-            script.src =
-              'https://js-cdn.music.apple.com/musickit/v3/musickit.js';
-            script.async = true;
-            script.onerror = onError;
-            document.head.appendChild(script);
+          if (existing) {
+            // A leftover tag from a failed attempt never fires its
+            // load events again, so leaving it in place would poison
+            // every retry in this page session. Remove it and load
+            // the script fresh.
+            existing.remove();
           }
+          const script = document.createElement('script');
+          script.src =
+            'https://js-cdn.music.apple.com/musickit/v3/musickit.js';
+          script.async = true;
+          script.onerror = onError;
+          document.head.appendChild(script);
           setTimeout(() => {
             cleanup();
             resolve(!!window.MusicKit?.configure);
@@ -313,7 +328,7 @@ export class AppleMusicProvider implements MusicProvider {
         if (!window.MusicKit?.configure) {
           this.kitError = ready
             ? 'the MusicKit library signaled loaded but its configure() function never appeared. This is the known Expo web initialization failure mode; a full page reload usually clears it.'
-            : 'the MusicKit script failed to load or initialize (musickiterror, a blocked CDN request, or a non-secure page origin). MusicKit requires localhost or HTTPS.';
+            : `the MusicKit script failed to load or initialize${loadErrorDetail ? ` (${loadErrorDetail})` : ''}. This page's origin is ${window.location.origin}; the developer token only loads on the exact origin it was minted for (http://localhost:8081), so a different port or 127.0.0.1 fails exactly like this, and a blocked CDN request or a non-secure origin fails the same way.`;
           restoreProcessGlobal();
           return null;
         }
