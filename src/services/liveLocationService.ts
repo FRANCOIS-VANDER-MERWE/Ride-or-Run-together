@@ -32,6 +32,7 @@ import type { RealtimeChannel } from '@supabase/supabase-js';
 import { insertLocationPing } from './rideDataService';
 import { requireSupabase, supabase } from './supabaseClient';
 
+
 export interface LiveFix {
   userId: string;
   lat: number;
@@ -52,6 +53,7 @@ interface ChannelEntry {
   ready: boolean;
   publishers: number;
   handlers: Set<(fix: LiveFix) => void>;
+  stopHandlers: Set<(userId: string, stoppedAt: string) => void>;
 }
 
 const channels = new Map<string, ChannelEntry>();
@@ -68,13 +70,22 @@ function ensureLocationChannel(sessionId: string): ChannelEntry | null {
     ready: false,
     publishers: 0,
     handlers: new Set(),
+    stopHandlers: new Set(),
   };
   channel.on('broadcast', { event: 'location' }, (message) => {
     const payload = (message as { payload?: LiveFix }).payload;
     if (payload && typeof payload.lat === 'number') {
       for (const handler of entry.handlers) handler(payload);
     }
+
   });
+  channel.on('broadcast', { event: 'location-stop'}, (message) =>{
+      const p = (message as { payload?: { userId: string; stoppedAt: string } }).payload;
+      if (typeof p?.userId === 'string' && typeof p?.stoppedAt === 'string') {
+        for (const h of entry.stopHandlers) h(p.userId, p.stoppedAt);
+      }
+    });
+
   channel.subscribe((status) => {
     if (status === 'SUBSCRIBED') entry.ready = true;
   });
@@ -87,11 +98,18 @@ export async function releaseLocationChannel(
   sessionId: string
 ): Promise<void> {
   const entry = channels.get(sessionId);
-  if (!entry || entry.handlers.size || entry.publishers) return;
+  if (!entry || entry.handlers.size || entry.stopHandlers.size || entry.publishers) return;
   channels.delete(sessionId);
   if (supabase) await supabase.removeChannel(entry.channel);
 }
 
+export function broadcastSharingStopped(sessionId: string, userId: string): void {
+  const entry = channels.get(sessionId);
+  if (!entry?.ready) return;
+  void entry.channel
+  .send({ type: 'broadcast', event: 'location-stop', payload: { userId, stoppedAt: new Date().toISOString()}})
+  .catch(() => {});
+}
 /**
  * Starts watching device GPS for one session. Resolves to null when
  * permission is denied or GPS is unavailable; onError explains why.
@@ -209,15 +227,22 @@ export async function startLocationSharing(
  */
 export function subscribeToLocationFixes(
   sessionId: string,
-  onFix: (fix: LiveFix) => void
+  onFix: (fix: LiveFix) => void, 
+  onStop?: (userId: string, stoppedAt: string) => void
 ): () => void {
+
   const entry = ensureLocationChannel(sessionId);
   if (!entry) return () => undefined;
   // Each subscription owns a distinct handler, even if callbacks are identical.
   const handler = (fix: LiveFix) => onFix(fix);
+  const stopHandler = onStop ? (id: string, at: string) => onStop(id, at) : null;
+  
   entry.handlers.add(handler);
+  if (stopHandler) entry.stopHandlers.add(stopHandler);
   return () => {
     entry.handlers.delete(handler);
+    if (stopHandler) entry.stopHandlers.delete(stopHandler);
     void releaseLocationChannel(sessionId);
   };
 }
+

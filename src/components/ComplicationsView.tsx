@@ -34,6 +34,7 @@ import {
   type NavStep,
 } from '../services/navigationService';
 import {
+  broadcastSharingStopped,
   startLocationSharing,
   subscribeToLocationFixes,
   type LiveFix,
@@ -61,6 +62,7 @@ import type { SessionPlaybackStateRow } from '../services/database.types';
 export type ShellTab = 'ride' | 'pack' | 'music';
 
 const MPS_TO_MPH = 2.23694;
+const STALE_PING_MS = 2 * 60 * 1000;
 
 type NavState =
   | { status: 'idle' }
@@ -293,6 +295,7 @@ export default function ComplicationsView({
   useEffect(() => {
     if (!sessionId) return;
     let live = true;
+    const stoppedAt: Record<string, number> = {};
     const current = () =>
       live && activity.live && activityRef.current === activityKey;
     const seed = async () => {
@@ -300,9 +303,13 @@ export default function ComplicationsView({
         const latest = await fetchLatestPings(sessionId);
         if (!current()) return;
         setFixes((prev) => {
+          const cutoff = Date.now() - STALE_PING_MS;
           const next = { ...prev };
           for (const [userId, ping] of latest) {
             if (userId === myId) continue;
+            const stop = stoppedAt[userId];
+            if (stop && Date.parse(ping.recorded_at) <= stop) continue;
+            if (Date.parse(ping.recorded_at) < cutoff) continue;
             const existing = next[userId];
             if (
               existing &&
@@ -318,6 +325,9 @@ export default function ComplicationsView({
               headingDeg: ping.heading_deg,
               recordedAt: ping.recorded_at,
             };
+          }
+          for(const id of Object.keys(next)) {
+            if (Date.parse(next[id].recordedAt) < cutoff) delete next[id];
           }
           return next;
         });
@@ -340,7 +350,18 @@ export default function ComplicationsView({
         }
         return { ...prev, [fix.userId]: fix };
       });
-    });
+    },
+    (userId, at) => {
+      if (!current() || userId === myId) return;
+      stoppedAt[userId] = Date.parse(at);
+      setFixes((prev) => {
+        if (!prev[userId]) return prev;
+        const {[userId]: _gone, ...rest} = prev;
+        return rest;
+      });
+    }
+  );
+   
     return () => {
       live = false;
       clearInterval(reseed);
@@ -582,6 +603,15 @@ export default function ComplicationsView({
     attempt(5);
     return () => { live = false; if (retryTimer) clearTimeout(retryTimer); void handle?.stop(); };
   }, [isActive, sessionId, myId, activityKey, shareLive]);
+
+  const prevShareLiveRef = useRef(shareLive);
+  useEffect(() => {
+    const was = prevShareLiveRef.current;
+    prevShareLiveRef.current = shareLive;
+    if(was && !shareLive && isActive && sessionId && myId) {
+      broadcastSharingStopped(sessionId, myId);
+    }
+  }, [shareLive, isActive, sessionId, myId]);
 
   // --- elapsed clock ---
   useEffect(() => {
