@@ -25,6 +25,7 @@ import CrewScreen from './screens/CrewScreen';
 import MusicScreen from './screens/MusicScreen';
 import ProfileScreen from './screens/ProfileScreen';
 import PackPlaybackFollower from './components/PackPlaybackFollower';
+import KitGate from './components/KitGate';
 import AppBoundary from './components/AppBoundary';
 import EnvSetupScreen from './components/EnvSetupScreen';
 import { missingRequiredEnv } from './config/env';
@@ -146,9 +147,11 @@ export default function App() {
       <SafeAreaProvider>
         <AuthProvider>
           <ActiveSessionProvider>
-            <AuthGate>
-              <Shell />
-            </AuthGate>
+            <KitGate>
+              <AuthGate>
+                <Shell />
+              </AuthGate>
+            </KitGate>
           </ActiveSessionProvider>
         </AuthProvider>
       </SafeAreaProvider>

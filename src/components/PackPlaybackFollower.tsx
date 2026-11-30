@@ -31,6 +31,12 @@ import type { CanonicalTrack } from '../music/types';
  * reopening the app hours later does not blast the last ride's
  * song; a play press restamps the state fresh, and the follower
  * picks it up from there.
+ *
+ * It also never initiates a MusicKit load: the shell's KitGate
+ * runs the provider's one-time restore (and with it the load,
+ * whose hidden-process window no live screen should render
+ * through) before the shell mounts, and the follower only acts
+ * when the provider reports connected.
  */
 export default function PackPlaybackFollower() {
   const { user } = useAuth();
@@ -54,6 +60,13 @@ export default function PackPlaybackFollower() {
         if (cancelled || runRef.current !== runId) return;
         if (!state?.current_item_id) return;
         if (state.dj_user_id === userId) return;
+        // The startup KitGate has already run the provider's
+        // one-time restore, so this read is cached and never
+        // triggers a kit load from here. Without a connected
+        // account this phone cannot play the pack track anyway.
+        const auth = await appleMusicProvider.getAuthState();
+        if (cancelled || runRef.current !== runId) return;
+        if (!auth.isConnected) return;
         const entries = await fetchSessionQueueWithTracks(sessionId);
         if (cancelled || runRef.current !== runId) return;
         const entry = entries.find(
