@@ -261,7 +261,7 @@ export interface LocationPingInput {
   headingDeg?: number;
 }
 
-/** One GPS fix. High-frequency: callers should batch or throttle. */
+/** One GPS fix. High-frequency: callers should batch or throttle. The location goes as EWKT (pointEwkt), never a GeoJSON object: PostgREST passes GeoJSON through unconverted and Postgres rejects it with 'parse error - invalid geometry', which silently emptied this table until Nov 29, 2026. */
 export async function insertLocationPing(
   sessionId: string,
   userId: string,
@@ -272,7 +272,7 @@ export async function insertLocationPing(
     session_id: sessionId,
     user_id: userId,
     recorded_at: new Date().toISOString(),
-    location: pointGeoJson(ping.lat, ping.lng),
+    location: pointEwkt(ping.lat, ping.lng) as unknown as GeoJsonPoint,
     altitude_m: ping.altitudeM ?? null,
     accuracy_m: ping.accuracyM ?? null,
     speed_mps: ping.speedMps ?? null,
@@ -293,7 +293,7 @@ export async function insertLocationPings(
       session_id: sessionId,
       user_id: userId,
       recorded_at: p.recordedAt,
-      location: pointGeoJson(p.lat, p.lng),
+      location: pointEwkt(p.lat, p.lng) as unknown as GeoJsonPoint,
       altitude_m: p.altitudeM ?? null,
       accuracy_m: p.accuracyM ?? null,
       speed_mps: p.speedMps ?? null,
