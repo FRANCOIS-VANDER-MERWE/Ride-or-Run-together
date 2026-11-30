@@ -14,11 +14,10 @@
  * the final step. Route planning and saving stay available either
  * way.
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Pressable,
   ScrollView,
-  Switch,
   Text,
   TextInput,
   View,
@@ -56,6 +55,7 @@ type PlanView =
   | { kind: 'wizard' };
 
 const LIME = '#D4FF00';
+const ACCENT = '#34D399';
 
 function formatMi(m: number): string {
   return (m / 1609.34).toFixed(1);
@@ -198,7 +198,6 @@ export default function PlanScreen({
   const [routes, setRoutes] = useState<RouteRow[]>([]);
   const [routesLoading, setRoutesLoading] = useState(false);
   const [routesError, setRoutesError] = useState<string | null>(null);
-  const [note, setNote] = useState<string | null>(null);
 
   const [detailRoute, setDetailRoute] = useState<RouteRow | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -217,7 +216,6 @@ export default function PlanScreen({
   const [description, setDescription] = useState('');
   const [visibility, setVisibility] = useState<SessionVisibility>('friends');
   const [maxRiders, setMaxRiders] = useState(20);
-  const [noDrop, setNoDrop] = useState(true);
   const [friends, setFriends] = useState<FriendWithProfile[]>([]);
   const [friendsError, setFriendsError] = useState<string | null>(null);
   const [inviteIds, setInviteIds] = useState<ReadonlySet<string>>(new Set());
@@ -310,7 +308,6 @@ export default function PlanScreen({
     setDescription('');
     setVisibility('friends');
     setMaxRiders(20);
-    setNoDrop(true);
     setInviteIds(new Set());
     setCreated(null);
     setCreateError(null);
@@ -368,15 +365,12 @@ export default function PlanScreen({
     setCreating(true);
     setCreateError(null);
     try {
-      const meetup = wizRoute ? routeStart(wizRoute) : null;
       const session = await createSession(myId, {
         title: title.trim(),
         description: description.trim() || undefined,
         routeId: wizRoute?.route_id ?? undefined,
         visibility,
         maxParticipants: maxRiders,
-        meetup: meetup ?? undefined,
-        isNoDrop: noDrop,
       });
       let sent = 0;
       let failed = 0;
@@ -401,8 +395,9 @@ export default function PlanScreen({
 
   const renderHome = () => (
     <>
-      <Kicker>PLAN · SAVED ROUTES</Kicker>
-      <Text className="text-[28px] font-bold text-fog">Plan</Text>
+      <View className="h-8 flex-row items-center justify-between">
+        <Text className="font-mono text-[16px] tracking-[2px] text-muted">PLAN · SAVED ROUTES</Text>
+      </View>
 
       {inSession && (
         <View className="gap-1 rounded-2xl border border-warn bg-panel p-4">
@@ -416,11 +411,6 @@ export default function PlanScreen({
           </Text>
         </View>
       )}
-      {note && (
-        <Text className="rounded-xl border border-line bg-panel px-3 py-2 text-[13px] text-accent">
-          {note}
-        </Text>
-      )}
       {routesError && (
         <View className="gap-2 rounded-2xl border border-line bg-panel p-4">
           <Text className="text-[14px] font-bold text-danger">
@@ -433,7 +423,7 @@ export default function PlanScreen({
 
       {!routesError && routes.length === 0 && !routesLoading ? (
         <View className="gap-2 rounded-2xl border border-line bg-panel p-5">
-          <Text className="font-mono text-[11px] tracking-[2px] text-accent">
+          <Text className="font-mono text-[11px] tracking-[2px] text-volt">
             NO SAVED ROUTES YET
           </Text>
           <Text className="text-[22px] font-bold leading-7 text-fog">
@@ -445,8 +435,8 @@ export default function PlanScreen({
           </Text>
         </View>
       ) : (
-        <View className="gap-2">
-          <Text className="font-mono text-[11px] tracking-[2px] text-accent">
+        <View className="gap-2 rounded-2xl border border-line bg-panel p-5">
+          <Text className="font-mono text-[12px] tracking-[2px] text-volt">
             YOUR ROUTES · {routes.length}
           </Text>
           <Text className="text-[13px] text-muted">
@@ -455,7 +445,7 @@ export default function PlanScreen({
           {routes.map((r) => (
             <Pressable
               key={r.route_id}
-              className="flex-row items-center justify-between rounded-2xl border border-line bg-panel px-4 py-3.5"
+              className="flex-row items-center justify-between py-4"
               onPress={() => setView({ kind: 'detail', routeId: r.route_id })}
             >
               <View className="shrink gap-0.5">
@@ -486,7 +476,6 @@ export default function PlanScreen({
       <LimeButton
         label="+ Plan a New Route"
         onPress={() => {
-          setNote(null);
           setView({ kind: 'plannerNew' });
         }}
       />
@@ -499,7 +488,7 @@ export default function PlanScreen({
           <View key={label} className="flex-row items-center gap-3">
             <View
               className="h-6 w-6 items-center justify-center rounded-full"
-              style={{ backgroundColor: i === 0 ? LIME : '#232936' }}
+              style={{ backgroundColor: i === 0 ? ACCENT : '#232936' }}
             >
               <Text
                 className={`text-[12px] font-bold ${i === 0 ? 'text-ink' : 'text-muted'}`}
@@ -510,7 +499,7 @@ export default function PlanScreen({
             <Text className="text-[14px] text-muted">
               <Text className="font-bold text-fog">{label}</Text>
               {i === 0 && ' — pick saved or plan new'}
-              {i === 1 && ' — title, meetup, start'}
+              {i === 1 && ' — title, description'}
               {i === 2 && ' — visibility, invites'}
               {i === 3 && ' — check it, then create'}
             </Text>
@@ -607,7 +596,6 @@ export default function PlanScreen({
                         await renameRoute(r.route_id, renameText.trim());
                         setDetailRoute({ ...r, name: renameText.trim() });
                         setRenaming(false);
-                        setNote(`Renamed to ${renameText.trim()}.`);
                       } catch (err) {
                         setDetailActionError(
                           err instanceof Error
@@ -673,7 +661,6 @@ export default function PlanScreen({
                       setDetailActionError(null);
                       try {
                         await deleteRoute(r.route_id);
-                        setNote(`Deleted ${r.name}.`);
                         setView({ kind: 'home' });
                       } catch (err) {
                         setDetailActionError(
@@ -712,7 +699,6 @@ export default function PlanScreen({
         onCancel={() => setView({ kind: 'home' })}
         onSave={async (planned) => {
           const saved = await savePlannedRoute(planned);
-          setNote(`Saved ${saved.name}.`);
           setView({ kind: 'home' });
         }}
         onSaveAndCreateSession={async (planned) => {
@@ -751,7 +737,6 @@ export default function PlanScreen({
               estDurationS: planned.estDurationS,
               isLoop: planned.isLoop,
             });
-            setNote(`Saved changes to ${updated.name}.`);
             setView({ kind: 'detail', routeId: route.route_id });
           }}
         />
@@ -787,11 +772,8 @@ export default function PlanScreen({
       return wizRoute
         ? `${wizRoute.name}, ${formatMi(wizRoute.distance_m)} mi`
         : 'No route';
-    if (n === 2)
-      return title.trim()
-        ? `${title.trim()}${wizRoute ? ', meetup at route start' : ''}`
-        : 'Not set yet';
-    return `${visibility} · max ${maxRiders} · no-drop ${noDrop ? 'ON' : 'OFF'}`;
+    if (n === 2) return title.trim() ? title.trim() : 'Not set yet';
+    return `${visibility} · max ${maxRiders}`;
   };
 
   const renderStepHeader = () => (
@@ -816,7 +798,7 @@ export default function PlanScreen({
             <View key={label} className="flex-row items-center gap-2.5">
               <View
                 className="h-6 w-6 items-center justify-center rounded-full"
-                style={{ backgroundColor: LIME }}
+                style={{ backgroundColor: ACCENT }}
               >
                 <Text className="text-[12px] font-bold text-ink">{n}</Text>
               </View>
@@ -934,14 +916,6 @@ export default function PlanScreen({
         placeholder="Easy Saturday spin, coffee after..."
         placeholderTextColor="#8A93A6"
       />
-      <Text className="font-mono text-[11px] tracking-[2px] text-accent">
-        MEETUP
-      </Text>
-      <Text className="text-[14px] text-fog">
-        {wizRoute
-          ? 'Route start (from your route)'
-          : 'Not set — pick a route in step 1 to meet at its start'}
-      </Text>
     </View>
   );
 
@@ -980,19 +954,6 @@ export default function PlanScreen({
               <Text className="text-[15px] font-bold text-fog">+</Text>
             </Pressable>
           </View>
-        </View>
-        <View className="flex-row items-center justify-between">
-          <View className="shrink pr-3">
-            <Text className="text-[14px] font-bold text-fog">No-drop</Text>
-            <Text className="text-[12px] leading-4 text-muted">
-              The group waits for everyone at turns and stops.
-            </Text>
-          </View>
-          <Switch
-            value={noDrop}
-            onValueChange={setNoDrop}
-            accessibilityLabel="No-drop ride"
-          />
         </View>
       </View>
 
@@ -1075,7 +1036,6 @@ export default function PlanScreen({
             ['Route', wizRoute ? `${wizRoute.name} · ${formatMi(wizRoute.distance_m)} mi` : 'No route'],
             ['Visibility', visibility],
             ['Max riders', `${maxRiders}`],
-            ['No-drop', noDrop ? 'ON' : 'OFF'],
           ].map(([k, v]) => (
             <View key={k} className="flex-row items-center justify-between">
               <Text className="text-[14px] text-muted">{k}</Text>
@@ -1158,7 +1118,7 @@ export default function PlanScreen({
 
   return (
     <ScrollView className="flex-1 bg-ink">
-      <View className="gap-4 px-5 py-6">
+      <View className="gap-4 px-4 py-4">
         {view.kind === 'home' && renderHome()}
         {view.kind === 'detail' && renderDetail()}
         {view.kind === 'plannerNew' && renderPlannerNew()}
