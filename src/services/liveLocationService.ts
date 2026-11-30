@@ -9,6 +9,14 @@
  *   channel (event "location"), the low-latency path the map renders
  *   from. Broadcasts are fire-and-forget and are not stored.
  *
+ * Cadence, deliberately split: stats are computed on device from the
+ * raw GPS watch (about 1 Hz, the same rate the ride screen uses for
+ * its own numbers), broadcasts ride that same watch so other riders
+ * see speed and position move at about 1 Hz, and only the durable
+ * ping writes are throttled (5 s), since stored rows are the part
+ * that costs. The 15 s ping catch-up on the viewing side is just a
+ * backstop for a missed broadcast.
+ *
  * Channel ownership: publishing and subscribing for one session share
  * a single Realtime channel per client, managed by the registry at
  * the bottom of this file. supabase-js dedupes channels by topic and
@@ -139,7 +147,7 @@ export async function startLocationSharing(
         ++entry.publishers;
         let lastInsertAt = 0;
         let insertErrorReported = false;
-        watcher = await Location.watchPositionAsync({ accuracy: Location.Accuracy.High, timeInterval: 4000, distanceInterval: 5 }, loc => {
+        watcher = await Location.watchPositionAsync({ accuracy: Location.Accuracy.High, timeInterval: 1000, distanceInterval: 3 }, loc => {
           if (stopped || !hasOwner() || !entry) return;
           const fix: LiveFix = {
             userId, lat: loc.coords.latitude, lng: loc.coords.longitude,
