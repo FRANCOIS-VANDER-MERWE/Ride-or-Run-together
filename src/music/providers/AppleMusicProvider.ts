@@ -290,13 +290,30 @@ export class AppleMusicProvider implements MusicProvider {
         }
       }
       try {
-        const configured = await window.MusicKit.configure({
+        // Bounded: configure() was the one await in the load with no
+        // cap, and while it is pending the `process` global stays
+        // hidden, which makes every render in the app throw. A call
+        // that has not settled in 15 seconds is treated as a failed
+        // load (the catch below restores the global and reports it),
+        // and a later Connect tap retries from a clean state.
+        const configured = await Promise.race([
+          window.MusicKit.configure({
           developerToken: getDeveloperToken(),
           app: { name: 'PACELOCK', build: '1.0.0' },
           // 8 = WEBPLAYER. The working v3 web players set this; without it
           // the instance is not identified as a playback client.
-          sourceType: 8,
-        });
+            sourceType: 8,
+          }),
+          new Promise<never>((_resolve, reject) => {
+            setTimeout(() => {
+              reject(
+                new Error(
+                  'MusicKit.configure() did not settle within 15 seconds'
+                )
+              );
+            }, 15_000);
+          }),
+        ]);
         const fromConfigure = configured as MusicKitInstance | null;
         this.kit =
           fromConfigure && typeof fromConfigure.setQueue === 'function'

@@ -2,25 +2,36 @@ import React from 'react';
 import { Pressable, Text, View } from 'react-native';
 
 /**
- * Root error boundary, aimed at one specific failure: loading
- * MusicKit hides the Expo `process` global for a few seconds (see
- * AppleMusicProvider), and a component that renders inside that
- * window can throw reading process.env (NativeWind's JSX runtime
- * does). Without a boundary, that throw unmounts the whole tree and
- * the user is stuck on a blank white page.
+ * Root error boundary.
+ *
+ * Its fallback is built with React.createElement, never JSX, on
+ * purpose. Every JSX element in this app is compiled through
+ * NativeWind's wrap-jsx runtime, whose first act on every element
+ * creation is reading `process.env.NODE_ENV`. During a MusicKit
+ * load the Expo `process` global is hidden (see
+ * AppleMusicProvider), so in that window ANY JSX render throws
+ * "undefined is not an object (evaluating 'process.env')",
+ * including a JSX fallback rendered by this boundary, which is
+ * why a caught error still ended in a blank white page.
+ * createElement calls the components directly and bypasses the
+ * JSX runtime entirely, so these screens stay renderable in
+ * exactly the conditions they guard, on web and native alike.
  *
  * When the caught error happened while `process` is missing, the
- * boundary waits for the provider to restore it (every hide now has
- * a finally-guarded restore) and then remounts the app by itself.
- * Any other error gets a plain fallback with the message and a
- * reload button. The fallback screens use inline styles only, on
- * purpose: className styling is one of the things that can crash
- * while `process` is hidden, so the boundary cannot rely on it.
+ * boundary waits for the provider to restore it (every load path
+ * restores, and the load itself is time-bounded) and then
+ * remounts the app by itself. Any other error gets the same
+ * fallback with a reload button.
  */
 interface AppBoundaryState {
   error: Error | null;
   waitingForProcess: boolean;
 }
+
+const BG = '#0B0F0C';
+const FG = '#E7EFE9';
+const MUTED = '#8FA398';
+const ACCENT = '#35D07F';
 
 export default class AppBoundary extends React.Component<
   { children: React.ReactNode },
@@ -53,7 +64,7 @@ export default class AppBoundary extends React.Component<
       this.waitedMs += 300;
       const restored =
         typeof (globalThis as { process?: unknown }).process !== 'undefined';
-      if (restored || this.waitedMs > 30_000) {
+      if (restored || this.waitedMs > 45_000) {
         this.stopWaiting();
         this.setState({ error: null, waitingForProcess: false });
       }
@@ -77,69 +88,83 @@ export default class AppBoundary extends React.Component<
     const { error, waitingForProcess } = this.state;
     if (!error) return this.props.children;
     if (waitingForProcess) {
-      return (
-        <View
-          style={{
+      return React.createElement(
+        View,
+        {
+          style: {
             flex: 1,
-            backgroundColor: '#0B0F0C',
+            backgroundColor: BG,
             alignItems: 'center',
             justifyContent: 'center',
             padding: 24,
-          }}
-        >
-          <Text style={{ color: '#E7EFE9', fontSize: 16 }}>
-            Loading Apple Music…
-          </Text>
-          <Text
-            style={{
-              color: '#8FA398',
+          },
+        },
+        React.createElement(
+          Text,
+          { style: { color: FG, fontSize: 16 } },
+          'Loading Apple Music…'
+        ),
+        React.createElement(
+          Text,
+          {
+            style: {
+              color: MUTED,
               fontSize: 13,
               marginTop: 8,
               textAlign: 'center',
-            }}
-          >
-            The app will pick up right where it left off.
-          </Text>
-        </View>
+            },
+          },
+          'The app will pick up right where it left off.'
+        )
       );
     }
-    return (
-      <View
-        style={{
+    return React.createElement(
+      View,
+      {
+        style: {
           flex: 1,
-          backgroundColor: '#0B0F0C',
+          backgroundColor: BG,
           alignItems: 'center',
           justifyContent: 'center',
           padding: 24,
-        }}
-      >
-        <Text style={{ color: '#E7EFE9', fontSize: 17, fontWeight: '600' }}>
-          Something crashed
-        </Text>
-        <Text
-          style={{
-            color: '#8FA398',
+        },
+      },
+      React.createElement(
+        Text,
+        { style: { color: FG, fontSize: 17, fontWeight: '600' } },
+        'Something crashed'
+      ),
+      React.createElement(
+        Text,
+        {
+          style: {
+            color: MUTED,
             fontSize: 13,
             marginTop: 10,
             textAlign: 'center',
-          }}
-        >
-          {error.message}
-        </Text>
-        <Pressable
-          onPress={this.reload}
-          style={{
+          },
+        },
+        error.message
+      ),
+      React.createElement(
+        Pressable,
+        {
+          onPress: this.reload,
+          style: {
             marginTop: 20,
             borderWidth: 1,
-            borderColor: '#35D07F',
+            borderColor: ACCENT,
             borderRadius: 999,
             paddingHorizontal: 18,
             paddingVertical: 9,
-          }}
-        >
-          <Text style={{ color: '#35D07F', fontSize: 14 }}>Reload the app</Text>
-        </Pressable>
-      </View>
+          },
+        },
+        React.createElement(
+          Text,
+          { style: { color: ACCENT, fontSize: 14 } },
+          'Reload the app'
+        )
+      )
     );
   }
 }
