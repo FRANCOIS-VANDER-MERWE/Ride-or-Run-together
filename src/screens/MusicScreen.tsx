@@ -36,11 +36,18 @@ import {
   countPlaylistTracks,
   createPlaylist,
   fetchMyPlaylists,
+  fetchPlaybackState,
+  fetchSessionQueueWithTracks,
   publishNowPlaying,
   updatePlaybackState,
   type ProviderTrackInput,
 } from '../services/musicDataService';
 import { useActiveSession } from '../session/ActiveSessionContext';
+import {
+  subscribeToTableChanges,
+  supabase,
+} from '../services/supabaseClient';
+import { fetchProfile } from '../services/profilesService';
 import type { PlaylistRow } from '../services/database.types';
 import PlaylistDetailScreen from './PlaylistDetailScreen';
 import PlaylistCreateScreen from './PlaylistCreateScreen';
@@ -118,6 +125,18 @@ export default function MusicScreen({
   const { activeSession } = useActiveSession();
   const [packNote, setPackNote] = useState<string | null>(null);
   const lastPublishedRef = useRef<string | null>(null);
+  const [packNow, setPackNow] = useState<{
+    track: CanonicalTrack;
+    itemId: string;
+    isPlaying: boolean;
+    djName: string | null;
+    djId: string | null;
+    resolvable: boolean;
+  } | null>(null);
+  const suppressPublishKeyRef = useRef<string | null>(null);
+  const followedRef = useRef<{ itemId: string; isPlaying: boolean } | null>(
+    null
+  );
   const [view, setView] = useState<MusicView>({ kind: 'home' });
   const [playlists, setPlaylists] = useState<PlaylistRow[]>([]);
   const [playlistCounts, setPlaylistCounts] = useState<Record<string, number>>(
@@ -227,6 +246,10 @@ export default function MusicScreen({
       track.providerIds.apple ??
       (track.isrc ? `isrc:${track.isrc}` : `manual-${Date.now()}`);
     const key = `${sessionId}:${providerTrackId}`;
+    if (suppressPublishKeyRef.current === key) {
+      suppressPublishKeyRef.current = null;
+      return;
+    }
     if (lastPublishedRef.current === key) return;
     lastPublishedRef.current = key;
     const input: ProviderTrackInput = {
@@ -413,6 +436,129 @@ export default function MusicScreen({
     playTrackRef.current = playTrack;
   });
 
+  // Following the pack: the shared playback state is the ride's
+  // truth, and this tab is the phone that can actually play audio.
+  // When someone else is DJ, mirror them: play what they play,
+  // resume and pause with the shared flag. The ride screen's play
+  // button only flips that flag (plus a best-effort local resume),
+  // so a mounted Music tab is what makes the button do something.
+  // Autoplay follows fresh state only (under 10 minutes old, the
+  // rule the old deck used); older state is displayed, not chased,
+  // so reopening the app does not blast a previous ride's song.
+  useEffect(() => {
+    const sessionId = activeSession?.session_id;
+    if (!sessionId || !userId) {
+      setPackNow(null);
+      followedRef.current = null;
+      return;
+    }
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const state = await fetchPlaybackState(sessionId);
+        if (cancelled) return;
+        if (!state?.current_item_id) {
+          setPackNow(null);
+          followedRef.current = null;
+          return;
+        }
+        const entries = await fetchSessionQueueWithTracks(sessionId);
+        if (cancelled) return;
+        const entry = entries.find(
+          (e) => e.item.queue_item_id === state.current_item_id
+        );
+        const trow = entry?.track ?? null;
+        if (!trow) {
+          setPackNow(null);
+          return;
+        }
+        let djName: string | null = null;
+        if (state.dj_user_id) {
+          const dj = await fetchProfile(state.dj_user_id).catch(() => null);
+          djName = dj?.username ?? null;
+        }
+        if (cancelled) return;
+        const resolvable =
+          trow.provider === 'apple_music' &&
+          !trow.provider_track_id.startsWith('isrc:') &&
+          !trow.provider_track_id.startsWith('manual-');
+        const track: CanonicalTrack = {
+          isrc: '',
+          title: trow.title,
+          artist: trow.artist,
+          album: trow.album ?? undefined,
+          artworkUrl: trow.artwork_url ?? undefined,
+          durationMs: trow.duration_ms ?? 0,
+          bpm: null,
+          providerIds: resolvable ? { apple: trow.provider_track_id } : {},
+        };
+        setPackNow({
+          track,
+          itemId: state.current_item_id,
+          isPlaying: state.is_playing,
+          djName,
+          djId: state.dj_user_id,
+          resolvable,
+        });
+        const prev = followedRef.current;
+        followedRef.current = {
+          itemId: state.current_item_id,
+          isPlaying: state.is_playing,
+        };
+        const fresh =
+          Date.now() - Date.parse(state.position_updated_at) < 10 * 60 * 1000;
+        if (!fresh || state.dj_user_id === userId || !resolvable) return;
+        const itemChanged = !prev || prev.itemId !== state.current_item_id;
+        const playFlipped =
+          !!prev &&
+          prev.itemId === state.current_item_id &&
+          !prev.isPlaying &&
+          state.is_playing;
+        const pauseFlipped =
+          !!prev &&
+          prev.itemId === state.current_item_id &&
+          prev.isPlaying &&
+          !state.is_playing;
+        if (state.is_playing && itemChanged) {
+          suppressPublishKeyRef.current = `${sessionId}:${trow.provider_track_id}`;
+          void playTrackRef.current(track);
+          if (mountedRef.current) {
+            setPackNote(`Following the pack: ${track.title}`);
+          }
+        } else if (state.is_playing && playFlipped) {
+          void runSessionAudio(
+            () => mountedRef.current,
+            async () => {
+              await appleMusicProvider.resume();
+              const snap = await appleMusicProvider.getSnapshot();
+              if (mountedRef.current) setCurrSnapshot(snap);
+            }
+          ).catch(() => {});
+        } else if (!state.is_playing && pauseFlipped) {
+          void runSessionAudio(
+            () => mountedRef.current,
+            async () => {
+              await appleMusicProvider.pause();
+              const snap = await appleMusicProvider.getSnapshot();
+              if (mountedRef.current) setCurrSnapshot(snap);
+            }
+          ).catch(() => {});
+        }
+      } catch {
+        // Pack display is best effort; solo playback is unaffected.
+      }
+    };
+    void load();
+    const ch = subscribeToTableChanges('session_playback_state', {
+      sessionId,
+      onChange: () => void load(),
+    });
+    return () => {
+      cancelled = true;
+      if (ch && supabase) void supabase.removeChannel(ch);
+    };
+  }, [activeSession?.session_id, userId]);
+
   // Snapshot polling while something is loaded: the position comes from
   // the player, not the track — CanonicalTrack has no timestamp.
   useEffect(() => {
@@ -568,7 +714,37 @@ export default function MusicScreen({
         <>
       <View className="rounded-2xl bg-panel border border-line p-5">
         <Text className="font-mono text-[12px] font-bold text-volt">CURRENTLY PLAYING</Text>
-        {!currTrack ? (
+        {!currTrack && packNow ? (
+          <View className="mt-3">
+            <View className="flex-row items-center gap-3">
+              {packNow.track.artworkUrl ? (
+                <Image
+                  source={{ uri: packNow.track.artworkUrl }}
+                  className="h-16 w-16 rounded-xl"
+                />
+              ) : null}
+              <View className="shrink">
+                <Text className="text-[16px] font-bold text-fog">
+                  {packNow.track.title}
+                </Text>
+                <Text className="text-[13px] text-muted">
+                  {packNow.track.artist}
+                </Text>
+                <Text className="mt-0.5 font-mono text-[10px] tracking-[1px] text-accent">
+                  PACK{packNow.djName ? ` · DJ @${packNow.djName}` : ''}
+                  {packNow.isPlaying ? '' : ' · PAUSED'}
+                </Text>
+              </View>
+            </View>
+            <Text className="mt-2 text-[12px] leading-5 text-muted">
+              {packNow.resolvable
+                ? packNow.isPlaying
+                  ? 'The pack is playing this, and this tab follows it while it is open. If it has not started here, press play on the ride screen.'
+                  : 'The pack is paused on this track. Pressing play on the ride screen resumes it for the pack.'
+                : 'This track was added by hand, so this phone cannot play it. It plays on the phone that queued it.'}
+            </Text>
+          </View>
+        ) : !currTrack ? (
           <View className="h-16 items-center justify-center">
             <Text className="text-muted">No music currently playing, pick a song to start</Text>
           </View>
