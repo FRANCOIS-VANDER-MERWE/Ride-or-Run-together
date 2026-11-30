@@ -27,6 +27,7 @@
  * consumer leaves.
  */
 import * as Location from 'expo-location';
+import { Platform } from 'react-native';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { insertLocationPing } from './rideDataService';
 import { requireSupabase, supabase } from './supabaseClient';
@@ -147,7 +148,13 @@ export async function startLocationSharing(
         ++entry.publishers;
         let lastInsertAt = 0;
         let insertErrorReported = false;
-        watcher = await Location.watchPositionAsync({ accuracy: Location.Accuracy.High, timeInterval: 1000, distanceInterval: 3 }, loc => {
+        // Web gets Balanced: desktop Safari accepts a
+        // high-accuracy watch but never delivers a fix to it, which
+        // silently killed publishing for Safari riders (verified in
+        // live Supabase logs Nov 29, 2026: Chrome riders published,
+        // Safari riders never attempted once). The ride screen's own
+        // stats watch has always used Balanced and works there.
+        watcher = await Location.watchPositionAsync({ accuracy: Platform.OS === 'web' ? Location.Accuracy.Balanced : Location.Accuracy.High, timeInterval: 1000, distanceInterval: 3 }, loc => {
           if (stopped || !hasOwner() || !entry) return;
           const fix: LiveFix = {
             userId, lat: loc.coords.latitude, lng: loc.coords.longitude,

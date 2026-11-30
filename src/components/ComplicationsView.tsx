@@ -529,12 +529,23 @@ export default function ComplicationsView({
     if (!isActive || !sessionId || !myId || !shareLive) return;
     let live = true;
     let handle: LocationSharingHandle | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
     const valid = () => live && activity.live && activityRef.current === activityKey;
-    void startLocationSharing(sessionId, myId, reason => { if (valid()) setGpsNote(reason); }, valid).then(created => {
-      if (!valid()) { void created?.stop(); return; }
-      handle = created;
-    }).catch(err => { if (valid()) setGpsNote(err instanceof Error ? err.message : 'GPS unavailable.'); });
-    return () => { live = false; void handle?.stop(); };
+    // A failed start used to end sharing for the whole session: the
+    // setup is one-shot, so a permission answer that came back
+    // undetermined on the first ask (or any transient GPS error)
+    // left the rider invisible until they happened to remount the
+    // screen. Retry a few times while this screen is live.
+    const attempt = (triesLeft: number) => {
+      if (!valid()) return;
+      void startLocationSharing(sessionId, myId, reason => { if (valid()) setGpsNote(reason); }, valid).then(created => {
+        if (!valid()) { void created?.stop(); return; }
+        if (created) { handle = created; return; }
+        if (triesLeft > 0) retryTimer = setTimeout(() => attempt(triesLeft - 1), 8000);
+      }).catch(err => { if (valid()) setGpsNote(err instanceof Error ? err.message : 'GPS unavailable.'); });
+    };
+    attempt(5);
+    return () => { live = false; if (retryTimer) clearTimeout(retryTimer); void handle?.stop(); };
   }, [isActive, sessionId, myId, activityKey, shareLive]);
 
   // --- elapsed clock ---
