@@ -5,7 +5,6 @@
  */
 import { requireSupabase } from './supabaseClient';
 import type {
-  GeoJsonPoint,
   InviteStatus,
   ParticipantStatus,
   RideSessionRow,
@@ -21,9 +20,6 @@ export interface CreateSessionInput {
   routeId?: string;
   visibility?: SessionVisibility;
   maxParticipants?: number;
-  meetup?: { lat: number; lng: number };
-  isNoDrop?: boolean;
-  scheduledStart?: string;
 }
 
 /**
@@ -35,12 +31,6 @@ export async function createSession(
   input: CreateSessionInput
 ): Promise<RideSessionRow> {
   const db = requireSupabase();
-  const meetupLocation: GeoJsonPoint | null = input.meetup
-    ? {
-        type: 'Point',
-        coordinates: [input.meetup.lng, input.meetup.lat],
-      }
-    : null;
   const { data, error } = await db.rpc('create_session', {
     p_input: {
       title: input.title,
@@ -48,9 +38,6 @@ export async function createSession(
       route_id: input.routeId ?? null,
       visibility: input.visibility ?? 'private',
       max_participants: input.maxParticipants ?? 20,
-      meetup_location: meetupLocation,
-      is_no_drop: input.isNoDrop ?? true,
-      scheduled_start: input.scheduledStart ?? null,
     },
   });
   if (error) throwSessionError('createSession', error);

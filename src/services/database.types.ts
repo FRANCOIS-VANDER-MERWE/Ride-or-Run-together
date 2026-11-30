@@ -124,9 +124,6 @@ export type RideSessionRow = {
   status: SessionStatus;
   visibility: SessionVisibility;
   max_participants: number | null;
-  meetup_location: GeoJsonPoint | null;
-  is_no_drop: boolean;
-  scheduled_start: string | null;
   started_at: string | null;
   ended_at: string | null;
   created_at: string;

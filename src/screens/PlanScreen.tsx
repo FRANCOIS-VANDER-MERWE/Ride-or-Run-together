@@ -19,7 +19,6 @@ import {
   Image,
   Pressable,
   ScrollView,
-  Switch,
   Text,
   TextInput,
   View,
@@ -61,6 +60,7 @@ type PlanView =
   | { kind: 'wizard' };
 
 const LIME = '#D4FF00';
+const ACCENT = '#34D399';
 
 function formatMi(m: number): string {
   return (m / 1609.34).toFixed(1);
@@ -323,11 +323,8 @@ export default function PlanScreen({
   const [showPicker, setShowPicker] = useState(false);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [startDay, setStartDay] = useState<string | null>(null);
-  const [startTime, setStartTime] = useState<string | null>(null);
   const [visibility, setVisibility] = useState<SessionVisibility>('friends');
   const [maxRiders, setMaxRiders] = useState(20);
-  const [noDrop, setNoDrop] = useState(true);
   const [friends, setFriends] = useState<FriendWithProfile[]>([]);
   const [friendsError, setFriendsError] = useState<string | null>(null);
   const [inviteIds, setInviteIds] = useState<ReadonlySet<string>>(new Set());
@@ -403,38 +400,6 @@ export default function PlanScreen({
     };
   }, [view.kind, myId, loadRoutes]);
 
-  const dayOptions = useMemo(() => {
-    const now = new Date();
-    const at = (addDays: number) => {
-      const d = new Date(now);
-      d.setDate(now.getDate() + addDays);
-      return d;
-    };
-    const daysToSaturday = (6 - now.getDay() + 7) % 7 || 7;
-    return [
-      { key: 'today', label: 'Today', date: at(0) },
-      { key: 'tomorrow', label: 'Tomorrow', date: at(1) },
-      {
-        key: 'saturday',
-        label: at(daysToSaturday).toLocaleDateString(undefined, {
-          weekday: 'short',
-        }),
-        date: at(daysToSaturday),
-      },
-    ];
-  }, []);
-  const timeOptions = ['07:00', '08:00', '09:00', '12:00', '17:00', '18:00'];
-
-  const scheduledStart = useMemo(() => {
-    if (!startDay || !startTime) return null;
-    const opt = dayOptions.find((d) => d.key === startDay);
-    if (!opt) return null;
-    const [hh, mm] = startTime.split(':').map(Number);
-    const d = new Date(opt.date);
-    d.setHours(hh, mm, 0, 0);
-    return d;
-  }, [startDay, startTime, dayOptions]);
-
   const openWizard = (route: RouteRow | null) => {
     setWizRoute(route);
     setStep(1);
@@ -450,11 +415,8 @@ export default function PlanScreen({
     setShowPicker(false);
     setTitle('');
     setDescription('');
-    setStartDay(null);
-    setStartTime(null);
     setVisibility('friends');
     setMaxRiders(20);
-    setNoDrop(true);
     setInviteIds(new Set());
     setCreated(null);
     setCreateError(null);
@@ -495,16 +457,12 @@ export default function PlanScreen({
     setCreating(true);
     setCreateError(null);
     try {
-      const meetup = wizRoute ? routeStart(wizRoute) : null;
       const session = await createSession(myId, {
         title: title.trim(),
         description: description.trim() || undefined,
         routeId: wizRoute?.route_id ?? undefined,
         visibility,
         maxParticipants: maxRiders,
-        meetup: meetup ?? undefined,
-        isNoDrop: noDrop,
-        scheduledStart: scheduledStart?.toISOString(),
       });
       let sent = 0;
       let failed = 0;
@@ -569,8 +527,8 @@ export default function PlanScreen({
           </Text>
         </View>
       ) : (
-        <View className="gap-2">
-          <Text className="font-mono text-[11px] tracking-[2px] text-accent">
+        <View className="gap-2 rounded-2xl border border-line bg-panel p-5">
+          <Text className="font-mono text-[12px] tracking-[2px] text-volt">
             YOUR ROUTES · {routes.length}
           </Text>
           <Text className="text-[13px] text-muted">
@@ -579,7 +537,7 @@ export default function PlanScreen({
           {routes.map((r) => (
             <Pressable
               key={r.route_id}
-              className="flex-row items-center justify-between rounded-2xl border border-line bg-panel px-4 py-3.5"
+              className="flex-row items-center justify-between py-4"
               onPress={() => setView({ kind: 'detail', routeId: r.route_id })}
             >
               <View className="shrink gap-0.5">
@@ -622,7 +580,7 @@ export default function PlanScreen({
           <View key={label} className="flex-row items-center gap-3">
             <View
               className="h-6 w-6 items-center justify-center rounded-full"
-              style={{ backgroundColor: i === 0 ? LIME : '#232936' }}
+              style={{ backgroundColor: i === 0 ? ACCENT : '#232936' }}
             >
               <Text
                 className={`text-[12px] font-bold ${i === 0 ? 'text-ink' : 'text-muted'}`}
@@ -633,7 +591,7 @@ export default function PlanScreen({
             <Text className="text-[14px] text-muted">
               <Text className="font-bold text-fog">{label}</Text>
               {i === 0 && ' — pick saved or plan new'}
-              {i === 1 && ' — title, meetup, start'}
+              {i === 1 && ' — title, description'}
               {i === 2 && ' — visibility, invites'}
               {i === 3 && ' — check it, then create'}
             </Text>
@@ -906,11 +864,8 @@ export default function PlanScreen({
       return wizRoute
         ? `${wizRoute.name}, ${formatMi(wizRoute.distance_m)} mi`
         : 'No route';
-    if (n === 2)
-      return title.trim()
-        ? `${title.trim()}${wizRoute ? ', meetup at route start' : ''}`
-        : 'Not set yet';
-    return `${visibility} · max ${maxRiders} · no-drop ${noDrop ? 'ON' : 'OFF'}`;
+    if (n === 2) return title.trim() ? title.trim() : 'Not set yet';
+    return `${visibility} · max ${maxRiders}`;
   };
 
   const renderStepHeader = () => (
@@ -935,7 +890,7 @@ export default function PlanScreen({
             <View key={label} className="flex-row items-center gap-2.5">
               <View
                 className="h-6 w-6 items-center justify-center rounded-full"
-                style={{ backgroundColor: LIME }}
+                style={{ backgroundColor: ACCENT }}
               >
                 <Text className="text-[12px] font-bold text-ink">{n}</Text>
               </View>
@@ -1053,44 +1008,6 @@ export default function PlanScreen({
         placeholder="Easy Saturday spin, coffee after..."
         placeholderTextColor="#8A93A6"
       />
-      <Text className="font-mono text-[11px] tracking-[2px] text-accent">
-        MEETUP
-      </Text>
-      <Text className="text-[14px] text-fog">
-        {wizRoute
-          ? 'Route start (from your route)'
-          : 'Not set — pick a route in step 1 to meet at its start'}
-      </Text>
-      <Text className="font-mono text-[11px] tracking-[2px] text-accent">
-        STARTS
-      </Text>
-      <View className="flex-row flex-wrap gap-2">
-        {dayOptions.map((d) => (
-          <Chip
-            key={d.key}
-            label={d.label}
-            selected={startDay === d.key}
-            onPress={() => setStartDay(startDay === d.key ? null : d.key)}
-          />
-        ))}
-      </View>
-      <View className="flex-row flex-wrap gap-2">
-        {timeOptions.map((t) => (
-          <Chip
-            key={t}
-            label={t}
-            selected={startTime === t}
-            onPress={() => setStartTime(startTime === t ? null : t)}
-          />
-        ))}
-      </View>
-      <Text className="text-[12px] leading-5 text-muted">
-        {scheduledStart
-          ? `Starts ${scheduledStart.toLocaleDateString(undefined, { weekday: 'short' })} ${startTime}.`
-          : startDay || startTime
-            ? 'Pick both a day and a time, or clear both for no set start.'
-            : 'No set start — the ride begins when the host starts it.'}
-      </Text>
     </View>
   );
 
@@ -1129,19 +1046,6 @@ export default function PlanScreen({
               <Text className="text-[15px] font-bold text-fog">+</Text>
             </Pressable>
           </View>
-        </View>
-        <View className="flex-row items-center justify-between">
-          <View className="shrink pr-3">
-            <Text className="text-[14px] font-bold text-fog">No-drop</Text>
-            <Text className="text-[12px] leading-4 text-muted">
-              The group waits for everyone at turns and stops.
-            </Text>
-          </View>
-          <Switch
-            value={noDrop}
-            onValueChange={setNoDrop}
-            accessibilityLabel="No-drop ride"
-          />
         </View>
       </View>
 
@@ -1222,15 +1126,8 @@ export default function PlanScreen({
           {[
             ['Session', title.trim() || 'Untitled'],
             ['Route', wizRoute ? `${wizRoute.name} · ${formatMi(wizRoute.distance_m)} mi` : 'No route'],
-            [
-              'Starts',
-              scheduledStart
-                ? `${scheduledStart.toLocaleDateString(undefined, { weekday: 'short' })} ${startTime}`
-                : 'When the host starts it',
-            ],
             ['Visibility', visibility],
             ['Max riders', `${maxRiders}`],
-            ['No-drop', noDrop ? 'ON' : 'OFF'],
           ].map(([k, v]) => (
             <View key={k} className="flex-row items-center justify-between">
               <Text className="text-[14px] text-muted">{k}</Text>
