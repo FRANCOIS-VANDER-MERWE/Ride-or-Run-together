@@ -132,7 +132,7 @@ function hideProcessGlobal(): void {
   }
 }
 
-function restoreProcessGlobal(): void {
+export function restoreProcessGlobal(): void {
   try {
     if (processHidden) {
       (globalThis as { process?: unknown }).process = savedProcess;
@@ -285,7 +285,6 @@ export class AppleMusicProvider implements MusicProvider {
           this.kitError = ready
             ? 'the MusicKit library signaled loaded but its configure() function never appeared. This is the known Expo web initialization failure mode; a full page reload usually clears it.'
             : 'the MusicKit script failed to load or initialize (musickiterror, a blocked CDN request, or a non-secure page origin). MusicKit requires localhost or HTTPS.';
-          restoreProcessGlobal();
           return null;
         }
       }
@@ -294,14 +293,14 @@ export class AppleMusicProvider implements MusicProvider {
         // cap, and while it is pending the `process` global stays
         // hidden, which makes every render in the app throw. A call
         // that has not settled in 15 seconds is treated as a failed
-        // load (the catch below restores the global and reports it),
+        // load (the finally below restores the global and reports it),
         // and a later Connect tap retries from a clean state.
         const configured = await Promise.race([
           window.MusicKit.configure({
-          developerToken: getDeveloperToken(),
-          app: { name: 'PACELOCK', build: '1.0.0' },
-          // 8 = WEBPLAYER. The working v3 web players set this; without it
-          // the instance is not identified as a playback client.
+            developerToken: getDeveloperToken(),
+            app: { name: 'PACELOCK', build: '1.0.0' },
+            // 8 = WEBPLAYER. The working v3 web players set this; without it
+            // the instance is not identified as a playback client.
             sourceType: 8,
           }),
           new Promise<never>((_resolve, reject) => {
@@ -323,25 +322,22 @@ export class AppleMusicProvider implements MusicProvider {
         this.kitError = `MusicKit.configure() failed: ${
           err instanceof Error ? err.message : String(err)
         }. If the token itself is being rejected, the usual causes are a signing key without MusicKit enabled, a wrong team ID, or an expired token.`;
-        restoreProcessGlobal();
         return null;
       }
       if (!this.kit) {
         this.kitError =
           'MusicKit.configure() completed but getInstance() returned nothing.';
-        restoreProcessGlobal();
         return null;
       }
-      // Success path: restore the global too. Every failure path above
-      // restores it; without this the app keeps running with `process`
-      // hidden and NativeWind's wrap-jsx crashes reading process.env
-      // on the next render.
-      restoreProcessGlobal();
       return this.kit;
     } catch (err) {
       this.kitError = err instanceof Error ? err.message : String(err);
-      restoreProcessGlobal();
       return null;
+    } finally {
+      // Every exit path (success, failure, timeout, throw) restores
+      // the global so the app never keeps running with `process`
+      // hidden.
+      restoreProcessGlobal();
     }
   }
 

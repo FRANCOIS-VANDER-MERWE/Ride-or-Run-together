@@ -144,17 +144,17 @@ export default function App() {
   }
   return (
     <AppBoundary>
-      <SafeAreaProvider>
-        <AuthProvider>
-          <ActiveSessionProvider>
-            <KitGate>
+      <KitGate>
+        <SafeAreaProvider>
+          <AuthProvider>
+            <ActiveSessionProvider>
               <AuthGate>
                 <Shell />
               </AuthGate>
-            </KitGate>
-          </ActiveSessionProvider>
-        </AuthProvider>
-      </SafeAreaProvider>
+            </ActiveSessionProvider>
+          </AuthProvider>
+        </SafeAreaProvider>
+      </KitGate>
     </AppBoundary>
   );
 }

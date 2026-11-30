@@ -1,27 +1,33 @@
-import React from 'react';
-import { Pressable, Text, View } from 'react-native';
+import React, { createElement as rawCreateElement } from 'react';
+import { Platform, Pressable, Text, View } from 'react-native';
+import { restoreProcessGlobal } from '../music/providers/AppleMusicProvider';
 
 /**
  * Root error boundary.
  *
- * Its fallback is built with React.createElement, never JSX, on
- * purpose. Every JSX element in this app is compiled through
- * NativeWind's wrap-jsx runtime, whose first act on every element
- * creation is reading `process.env.NODE_ENV`. During a MusicKit
- * load the Expo `process` global is hidden (see
- * AppleMusicProvider), so in that window ANY JSX render throws
- * "undefined is not an object (evaluating 'process.env')",
- * including a JSX fallback rendered by this boundary, which is
- * why a caught error still ended in a blank white page.
- * createElement calls the components directly and bypasses the
- * JSX runtime entirely, so these screens stay renderable in
- * exactly the conditions they guard, on web and native alike.
+ * Its fallback MUST NOT go through NativeWind's wrap-jsx runtime
+ * OR through react-native-web primitives while `globalThis.process`
+ * is hidden during a MusicKit load/authorize:
+ *
+ * 1. NativeWind's Babel plugin (`react-native-css-interop/babel`)
+ *    rewrites BOTH JSX and `React.createElement(...)` /
+ *    `createElement(...)` into `createInteropElement(...)`, which
+ *    calls `wrap-jsx.js` and reads `process.env.NODE_ENV` on every
+ *    element. Importing `createElement` under an alias
+ *    (`rawCreateElement`) bypasses that AST rewrite so the call
+ *    reaches `react.createElement` directly.
+ * 2. On web, `react-native-web`'s `View`, `useElementLayout`, and
+ *    `StyleSheet` compiler ALSO read `process.env.NODE_ENV` at
+ *    render time in dev mode. Rendering plain DOM elements (`div` /
+ *    `button`) via `rawCreateElement` on web bypasses both
+ *    `wrap-jsx` and `react-native-web` entirely so the fallback
+ *    stays renderable even when `globalThis.process === undefined`.
  *
  * When the caught error happened while `process` is missing, the
  * boundary waits for the provider to restore it (every load path
- * restores, and the load itself is time-bounded) and then
- * remounts the app by itself. Any other error gets the same
- * fallback with a reload button.
+ * restores, and the load itself is time-bounded) and then remounts
+ * the app by itself. Any other error gets the same fallback with a
+ * reload button.
  */
 interface AppBoundaryState {
   error: Error | null;
@@ -32,6 +38,8 @@ const BG = '#0B0F0C';
 const FG = '#E7EFE9';
 const MUTED = '#8FA398';
 const ACCENT = '#35D07F';
+const WEB_FONT =
+  'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
 
 export default class AppBoundary extends React.Component<
   { children: React.ReactNode },
@@ -66,6 +74,7 @@ export default class AppBoundary extends React.Component<
         typeof (globalThis as { process?: unknown }).process !== 'undefined';
       if (restored || this.waitedMs > 45_000) {
         this.stopWaiting();
+        if (!restored) restoreProcessGlobal();
         this.setState({ error: null, waitingForProcess: false });
       }
     }, 300);
@@ -87,8 +96,85 @@ export default class AppBoundary extends React.Component<
   render(): React.ReactNode {
     const { error, waitingForProcess } = this.state;
     if (!error) return this.props.children;
+    if (Platform.OS === 'web') {
+      const containerStyle: React.CSSProperties = {
+        flex: 1,
+        minHeight: '100vh',
+        display: 'flex',
+        flexDirection: 'column',
+        backgroundColor: BG,
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 24,
+        boxSizing: 'border-box',
+        fontFamily: WEB_FONT,
+      };
+      if (waitingForProcess) {
+        return rawCreateElement(
+          'div',
+          { style: containerStyle },
+          rawCreateElement(
+            'div',
+            { style: { color: FG, fontSize: 16 } },
+            'Loading Apple Music…'
+          ),
+          rawCreateElement(
+            'div',
+            {
+              style: {
+                color: MUTED,
+                fontSize: 13,
+                marginTop: 8,
+                textAlign: 'center',
+              },
+            },
+            'The app will pick up right where it left off.'
+          )
+        );
+      }
+      return rawCreateElement(
+        'div',
+        { style: containerStyle },
+        rawCreateElement(
+          'div',
+          { style: { color: FG, fontSize: 17, fontWeight: 600 } },
+          'Something crashed'
+        ),
+        rawCreateElement(
+          'div',
+          {
+            style: {
+              color: MUTED,
+              fontSize: 13,
+              marginTop: 10,
+              textAlign: 'center',
+            },
+          },
+          error.message
+        ),
+        rawCreateElement(
+          'button',
+          {
+            type: 'button',
+            onClick: this.reload,
+            style: {
+              marginTop: 20,
+              border: `1px solid ${ACCENT}`,
+              borderRadius: 999,
+              padding: '9px 18px',
+              backgroundColor: 'transparent',
+              color: ACCENT,
+              fontSize: 14,
+              cursor: 'pointer',
+              fontFamily: WEB_FONT,
+            },
+          },
+          'Reload the app'
+        )
+      );
+    }
     if (waitingForProcess) {
-      return React.createElement(
+      return rawCreateElement(
         View,
         {
           style: {
@@ -99,12 +185,12 @@ export default class AppBoundary extends React.Component<
             padding: 24,
           },
         },
-        React.createElement(
+        rawCreateElement(
           Text,
           { style: { color: FG, fontSize: 16 } },
           'Loading Apple Music…'
         ),
-        React.createElement(
+        rawCreateElement(
           Text,
           {
             style: {
@@ -118,7 +204,7 @@ export default class AppBoundary extends React.Component<
         )
       );
     }
-    return React.createElement(
+    return rawCreateElement(
       View,
       {
         style: {
@@ -129,12 +215,12 @@ export default class AppBoundary extends React.Component<
           padding: 24,
         },
       },
-      React.createElement(
+      rawCreateElement(
         Text,
         { style: { color: FG, fontSize: 17, fontWeight: '600' } },
         'Something crashed'
       ),
-      React.createElement(
+      rawCreateElement(
         Text,
         {
           style: {
@@ -146,7 +232,7 @@ export default class AppBoundary extends React.Component<
         },
         error.message
       ),
-      React.createElement(
+      rawCreateElement(
         Pressable,
         {
           onPress: this.reload,
@@ -159,7 +245,7 @@ export default class AppBoundary extends React.Component<
             paddingVertical: 9,
           },
         },
-        React.createElement(
+        rawCreateElement(
           Text,
           { style: { color: ACCENT, fontSize: 14 } },
           'Reload the app'
