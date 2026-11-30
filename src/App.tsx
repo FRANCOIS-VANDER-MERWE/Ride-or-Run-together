@@ -24,6 +24,9 @@ import PlanScreen from './screens/PlanScreen';
 import CrewScreen from './screens/CrewScreen';
 import MusicScreen from './screens/MusicScreen';
 import ProfileScreen from './screens/ProfileScreen';
+import AppBoundary from './components/AppBoundary';
+import EnvSetupScreen from './components/EnvSetupScreen';
+import { missingRequiredEnv } from './config/env';
 
 export type ShellTab = 'now' | 'plan' | 'crew' | 'music';
 
@@ -127,15 +130,26 @@ function Shell() {
 }
 
 export default function App() {
+  // Missing .env values stop here with instructions instead of
+  // surfacing later as dead screens (see src/config/env.ts).
+  if (missingRequiredEnv.length > 0) {
+    return (
+      <SafeAreaProvider>
+        <EnvSetupScreen missing={missingRequiredEnv} />
+      </SafeAreaProvider>
+    );
+  }
   return (
-    <SafeAreaProvider>
-      <AuthProvider>
-        <ActiveSessionProvider>
-          <AuthGate>
-            <Shell />
-          </AuthGate>
-        </ActiveSessionProvider>
-      </AuthProvider>
-    </SafeAreaProvider>
+    <AppBoundary>
+      <SafeAreaProvider>
+        <AuthProvider>
+          <ActiveSessionProvider>
+            <AuthGate>
+              <Shell />
+            </AuthGate>
+          </ActiveSessionProvider>
+        </AuthProvider>
+      </SafeAreaProvider>
+    </AppBoundary>
   );
 }

@@ -12,7 +12,8 @@
     "mint:apple-token": "node scripts/mint-apple-token.mjs",
     "test": "vitest run",
     "test:sessions:db": "node --test tests/session-membership.integration.mjs",
-    "test:sessions:migration": "node --test tests/session-migration.integration.mjs"
+    "test:sessions:migration": "node --test tests/session-migration.integration.mjs",
+    "prestart": "node scripts/check-env.mjs"
   },
   "dependencies": {
     "@expo/metro-runtime": "~58.0.15",

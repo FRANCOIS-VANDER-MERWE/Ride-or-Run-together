@@ -11,6 +11,7 @@ import { Platform } from 'react-native';
 
 import type { CanonicalTrack } from './types';
 import { ProviderError } from './types';
+import { env } from '../config/env';
 
 const API_BASE = 'https://api.music.apple.com/v1';
 export const DEFAULT_STOREFRONT = 'us';
@@ -24,14 +25,10 @@ export function getAppleDeveloperToken(): string {
   // Native therefore uses a second token minted without --origin when
   // one is configured, and falls back to the shared token otherwise.
   if (Platform.OS !== 'web') {
-    const native = (
-      process.env.EXPO_PUBLIC_APPLE_MUSICKIT_DEVELOPER_TOKEN_NATIVE ?? ''
-    ).trim();
+    const native = env.appleMusicTokenNative.trim();
     if (native) return native;
   }
-  return (
-    process.env.EXPO_PUBLIC_APPLE_MUSICKIT_DEVELOPER_TOKEN ?? ''
-  ).trim();
+  return env.appleMusicToken.trim();
 }
 
 interface AppleArtwork {

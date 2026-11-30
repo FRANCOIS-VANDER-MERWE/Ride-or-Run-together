@@ -406,11 +406,18 @@ export class AppleMusicProvider implements MusicProvider {
       // loadKitOnce restored `process` on success; hide it again for
       // authorize(), which MusicKit also runs without it in scope.
       hideProcessGlobal();
-      await kit.authorize();
-      // Load, configure, and authorize all happened with no `process`
-      // global in scope (see hideProcessGlobal). Restore it now so the
-      // rest of the app gets its Expo env back.
-      restoreProcessGlobal();
+      try {
+        await kit.authorize();
+      } finally {
+        // Load, configure, and authorize all happened with no
+        // `process` global in scope (see hideProcessGlobal). Restore
+        // it no matter how authorize() ends: this restore used to be
+        // a plain statement after the await, so a failed authorize
+        // (the sign-in popup closed, a rejected token) left `process`
+        // hidden forever, and the next render crashed the whole app
+        // to a white screen it could not recover from.
+        restoreProcessGlobal();
+      }
       // Note: MusicKit JS exposes no canPlayCatalogContent (that is an
       // iOS MusicSubscription concept; the property is undefined here,
       // verified in the field). Web playback entitlement is inferred

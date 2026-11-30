@@ -7,8 +7,10 @@ import {
 } from '@supabase/supabase-js';
 import type { Database } from './database.types';
 
-const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL || '';
-const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '';
+import { env } from '../config/env';
+
+const SUPABASE_URL = env.supabaseUrl;
+const SUPABASE_ANON_KEY = env.supabaseAnonKey;
 
 export const isSupabaseConfigured = Boolean(
   SUPABASE_URL &&
