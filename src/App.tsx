@@ -19,6 +19,7 @@ import { AuthProvider } from './auth/AuthProvider';
 import AuthGate from './auth/AuthGate';
 import AccountButton from './auth/AccountButton';
 import { ActiveSessionProvider } from './session/ActiveSessionContext';
+import ScreenBoundary from './components/ScreenBoundary';
 import NowScreen from './screens/NowScreen';
 import PlanScreen from './screens/PlanScreen';
 import CrewScreen from './screens/CrewScreen';
@@ -66,28 +67,36 @@ function Shell() {
       <View className="flex-1">
         {visited.has('now') && (
           <View className={activeTab === 'now' ? 'flex-1' : 'hidden'}>
-            <NowScreen onNavigate={showTab} />
+            <ScreenBoundary label="NOW">
+              <NowScreen onNavigate={showTab} />
+            </ScreenBoundary>
           </View>
         )}
         {visited.has('plan') && (
           <View className={activeTab === 'plan' ? 'flex-1' : 'hidden'}>
-            <PlanScreen onNavigate={showTab} isActive={activeTab === 'plan'} />
+            <ScreenBoundary label="PLAN">
+              <PlanScreen onNavigate={showTab} isActive={activeTab === 'plan'} />
+            </ScreenBoundary>
           </View>
         )}
         {visited.has('crew') && (
           <View className={activeTab === 'crew' ? 'flex-1' : 'hidden'}>
-            <CrewScreen />
+            <ScreenBoundary label="CREW">
+              <CrewScreen />
+            </ScreenBoundary>
           </View>
         )}
         {visited.has('music') && (
           <View className={activeTab === 'music' ? 'flex-1' : 'hidden'}>
-            <MusicScreen
-              isActive={activeTab === 'music'}
-              onOpenMusicAccount={() => {
-                setProfileOpen(true);
-                setProfileMusicModalOpen(true);
-              }}
-            />
+            <ScreenBoundary label="MUSIC">
+              <MusicScreen
+                isActive={activeTab === 'music'}
+                onOpenMusicAccount={() => {
+                  setProfileOpen(true);
+                  setProfileMusicModalOpen(true);
+                }}
+              />
+            </ScreenBoundary>
           </View>
         )}
       </View>

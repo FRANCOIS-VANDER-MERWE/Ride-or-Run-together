@@ -112,19 +112,35 @@ declare global {
  * does NOT help, so the environment is captured while the library
  * loads, configures, or authorizes.
  *
- * Strategy: remove `process` from the global scope before the MusicKit
- * script is injected, keep it hidden through configure() and the first
- * authorize(), then restore it so the rest of the app keeps its env.
+ * Strategy: swap `process` for a bare stand-in ({ env } only, see
+ * hideProcessGlobal) before the MusicKit script is injected, keep it
+ * swapped through configure() and the first authorize(), then restore
+ * the real global so the rest of the app keeps its env.
  */
 let savedProcess: unknown;
 let processHidden = false;
 
 function hideProcessGlobal(): void {
   try {
-    const g = globalThis as { process?: unknown };
+    const g = globalThis as {
+      process?: { env?: Record<string, string | undefined> };
+    };
     if (!processHidden && typeof g.process !== 'undefined') {
       savedProcess = g.process;
-      g.process = undefined;
+      // Stand-in, not removal. MusicKit's bundle only ever reads
+      // process.env (a NODE_ENV test-mode check) and
+      // process.versions.node (a Buffer source check), both behind
+      // typeof guards, and a bare { env } object reads to it exactly
+      // like no process at all: no versions, and NODE_ENV is never
+      // "test". Removing the global entirely also worked for
+      // MusicKit, but it crashed the app: NativeWind's JSX runtime
+      // reads process.env on renders, so any render landing in the
+      // hidden window threw and unmounted the whole tree. The ride
+      // screen renders every second, which made a cold-start music
+      // action during a ride a near-certain white page. The stand-in
+      // carries the real env object, so renders read the same values
+      // they always did while MusicKit still sees no Node.
+      g.process = { env: g.process.env ?? {} };
       processHidden = true;
     }
   } catch {
@@ -406,11 +422,16 @@ export class AppleMusicProvider implements MusicProvider {
       // loadKitOnce restored `process` on success; hide it again for
       // authorize(), which MusicKit also runs without it in scope.
       hideProcessGlobal();
-      await kit.authorize();
-      // Load, configure, and authorize all happened with no `process`
-      // global in scope (see hideProcessGlobal). Restore it now so the
-      // rest of the app gets its Expo env back.
-      restoreProcessGlobal();
+      try {
+        await kit.authorize();
+      } finally {
+        // Finally, not just the success path: a rejected authorize
+        // (the user closing Apple's sign-in popup is the common one)
+        // used to leave the swap in place forever, and in the
+        // full-removal era that meant every later render crashed
+        // until a page reload. Restore no matter how authorize ends.
+        restoreProcessGlobal();
+      }
       // Note: MusicKit JS exposes no canPlayCatalogContent (that is an
       // iOS MusicSubscription concept; the property is undefined here,
       // verified in the field). Web playback entitlement is inferred
