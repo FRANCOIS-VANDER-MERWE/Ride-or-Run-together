@@ -126,9 +126,12 @@ declare global {
  * field). Full removal is the only configuration MusicKit loads and
  * plays in. The cost of removal is that NativeWind's JSX runtime
  * reads process.env on renders, so a render landing in the hidden
- * window throws; that is contained by loading the kit once at app
- * boot (warmUp, before any ride screen exists) and by the
- * ScreenBoundary around each tab screen.
+ * window throws. The kit therefore loads lazily, only when a
+ * music surface first needs it (a boot-time warm-up was tried on
+ * Nov 29 2026 and reverted the same day: boot is when the app
+ * renders most, so the window white-paged every cold start), and a
+ * ScreenBoundary around each tab screen and the shell catches the
+ * throw and remounts once the global is back.
  */
 let savedProcess: unknown;
 let processHidden = false;
@@ -229,20 +232,6 @@ export class AppleMusicProvider implements MusicProvider {
     return Platform.OS === 'web' && getDeveloperToken().length > 0;
   }
 
-  /**
-   * Load and configure MusicKit once, early, without authorizing.
-   * The app shell calls this at boot so the one unavoidable
-   * hidden-process window happens before any ride screen exists;
-   * playback calls afterwards reuse the loaded kit and never hide
-   * the global again (only connect()'s authorize hides it again).
-   * Failures are swallowed here on purpose: kitError keeps the
-   * message and the Connect flow surfaces it when the user actually
-   * tries to connect.
-   */
-  public warmUp(): void {
-    if (!this.canUseMusicKit()) return;
-    void this.ensureKit().catch(() => undefined);
-  }
 
   // --- MusicKit JS (web only) ---
 
