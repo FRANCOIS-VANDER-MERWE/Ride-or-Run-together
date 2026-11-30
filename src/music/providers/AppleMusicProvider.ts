@@ -112,35 +112,33 @@ declare global {
  * does NOT help, so the environment is captured while the library
  * loads, configures, or authorizes.
  *
- * Strategy: swap `process` for a bare stand-in ({ env } only, see
- * hideProcessGlobal) before the MusicKit script is injected, keep it
- * swapped through configure() and the first authorize(), then restore
- * the real global so the rest of the app keeps its env.
+ * Strategy: remove `process` from the global scope before the
+ * MusicKit script is injected, keep it hidden through configure()
+ * and the first authorize(), then restore it so the rest of the app
+ * keeps its env.
+ *
+ * A stand-in object ({ env } only) in place of removal was tried on
+ * Nov 29 2026 and reverted the same day. The playback SDK embedded
+ * in the MusicKit bundle detects a Node environment by the mere
+ * existence of globalThis.process (its isNodeEnvironment check), and
+ * with any object present it reports no EME key systems and the kit
+ * fails to initialize at all (musickiterror on load, verified in the
+ * field). Full removal is the only configuration MusicKit loads and
+ * plays in. The cost of removal is that NativeWind's JSX runtime
+ * reads process.env on renders, so a render landing in the hidden
+ * window throws; that is contained by loading the kit once at app
+ * boot (warmUp, before any ride screen exists) and by the
+ * ScreenBoundary around each tab screen.
  */
 let savedProcess: unknown;
 let processHidden = false;
 
 function hideProcessGlobal(): void {
   try {
-    const g = globalThis as {
-      process?: { env?: Record<string, string | undefined> };
-    };
+    const g = globalThis as { process?: unknown };
     if (!processHidden && typeof g.process !== 'undefined') {
       savedProcess = g.process;
-      // Stand-in, not removal. MusicKit's bundle only ever reads
-      // process.env (a NODE_ENV test-mode check) and
-      // process.versions.node (a Buffer source check), both behind
-      // typeof guards, and a bare { env } object reads to it exactly
-      // like no process at all: no versions, and NODE_ENV is never
-      // "test". Removing the global entirely also worked for
-      // MusicKit, but it crashed the app: NativeWind's JSX runtime
-      // reads process.env on renders, so any render landing in the
-      // hidden window threw and unmounted the whole tree. The ride
-      // screen renders every second, which made a cold-start music
-      // action during a ride a near-certain white page. The stand-in
-      // carries the real env object, so renders read the same values
-      // they always did while MusicKit still sees no Node.
-      g.process = { env: g.process.env ?? {} };
+      g.process = undefined;
       processHidden = true;
     }
   } catch {
@@ -229,6 +227,21 @@ export class AppleMusicProvider implements MusicProvider {
 
   public canUseMusicKit(): boolean {
     return Platform.OS === 'web' && getDeveloperToken().length > 0;
+  }
+
+  /**
+   * Load and configure MusicKit once, early, without authorizing.
+   * The app shell calls this at boot so the one unavoidable
+   * hidden-process window happens before any ride screen exists;
+   * playback calls afterwards reuse the loaded kit and never hide
+   * the global again (only connect()'s authorize hides it again).
+   * Failures are swallowed here on purpose: kitError keeps the
+   * message and the Connect flow surfaces it when the user actually
+   * tries to connect.
+   */
+  public warmUp(): void {
+    if (!this.canUseMusicKit()) return;
+    void this.ensureKit().catch(() => undefined);
   }
 
   // --- MusicKit JS (web only) ---

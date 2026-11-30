@@ -20,6 +20,7 @@ import AuthGate from './auth/AuthGate';
 import AccountButton from './auth/AccountButton';
 import { ActiveSessionProvider } from './session/ActiveSessionContext';
 import ScreenBoundary from './components/ScreenBoundary';
+import { appleMusicProvider } from './music/providers/AppleMusicProvider';
 import NowScreen from './screens/NowScreen';
 import PlanScreen from './screens/PlanScreen';
 import CrewScreen from './screens/CrewScreen';
@@ -43,6 +44,13 @@ function Shell() {
   // is cleared whenever the modal closes or Profile closes, so opening
   // Profile from the @username pill never shows the modal.
   const [profileMusicModalOpen, setProfileMusicModalOpen] = useState(false);
+  // Load MusicKit once at boot. Its load hides the Expo `process`
+  // global (see AppleMusicProvider), and a render landing in that
+  // window can throw, so the window belongs here, before any ride
+  // screen exists, not mid-ride when the rider first taps play.
+  React.useEffect(() => {
+    appleMusicProvider.warmUp();
+  }, []);
   // Tabs mount on first visit and then STAY mounted, hidden with
   // display:none. Unmounting on switch wiped every screen's state:
   // the open pack session, music search results, and mid-ride stats.
