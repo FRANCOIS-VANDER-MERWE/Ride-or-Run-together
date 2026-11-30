@@ -25,7 +25,7 @@ import { runSessionAudio } from '../music/sessionAudio';
 import { useAuth } from '../auth/AuthProvider';
 import { useActiveSession } from '../session/ActiveSessionContext';
 import { fetchParticipants } from '../services/sessionsService';
-import { fetchProfile } from '../services/profilesService';
+import { fetchProfile, updateProfile } from '../services/profilesService';
 import { fetchLatestPings, fetchRoute } from '../services/rideDataService';
 import {
   distanceToRouteM,
@@ -121,6 +121,7 @@ export default function ComplicationsView({
   const [routeError, setRouteError] = useState<string | null>(null);
   const [center, setCenter] = useState<LatLng | null>(null);
   const [gpsNote, setGpsNote] = useState<string | null>(null);
+  const [shareBusy, setShareBusy] = useState(false);
   const [tileError, setTileError] = useState(false);
   const [nav, setNav] = useState<NavState>({ status: 'idle' });
   const navRef = useRef<NavState>(nav);
@@ -500,6 +501,30 @@ export default function ComplicationsView({
 
   const shareLive = auth.profile?.share_live_location ?? false;
 
+  // The publisher below is gated on the profile's share flag, which
+  // defaults off. Without a visible control here, a rider in an
+  // active session reasonably assumes the pack can see them when it
+  // cannot (verified in a three-rider test: only the rider who had
+  // found the Profile toggle was visible to anyone). The banner
+  // under the map offers the flip; refreshProfile re-runs the
+  // publisher effect, so sharing starts as soon as it lands.
+  const enableSharing = async () => {
+    if (!myId || shareBusy) return;
+    setShareBusy(true);
+    try {
+      await updateProfile(myId, { share_live_location: true });
+      await auth.refreshProfile();
+    } catch (err) {
+      setGpsNote(
+        err instanceof Error
+          ? err.message
+          : 'Could not turn on location sharing.'
+      );
+    } finally {
+      setShareBusy(false);
+    }
+  };
+
   useEffect(() => {
     if (!isActive || !sessionId || !myId || !shareLive) return;
     let live = true;
@@ -735,6 +760,22 @@ export default function ComplicationsView({
         )}
       </ScrollView>
 
+      {isActive && !shareLive ? (
+        <View className="mx-4 mb-2 flex-row items-center justify-between rounded-xl border border-warn bg-panel px-3 py-2">
+          <Text className="shrink font-mono text-[11px] leading-4 text-warn">
+            Location sharing is off. The pack cannot see you.
+          </Text>
+          <Pressable
+            onPress={() => void enableSharing()}
+            disabled={shareBusy}
+            className="ml-3 rounded-full bg-volt px-3 py-1.5"
+          >
+            <Text className="font-mono text-[11px] font-bold text-ink">
+              {shareBusy ? 'TURNING ON' : 'TURN ON'}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
       {gpsNote ? (
         <Text className="px-5 pb-1 font-mono text-[11px] leading-4 text-warn">
           {gpsNote}
