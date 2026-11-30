@@ -25,12 +25,18 @@ import type { CanonicalTrack } from '../music/types';
  * track, and when the pack pauses, it pauses this phone if this
  * phone is playing the pack's track.
  *
- * It never publishes, so following cannot steal the DJ seat, and
- * when this phone IS the DJ it does nothing at all, because the
- * DJ's plays are user-driven. Stale state is left alone, so
- * reopening the app hours later does not blast the last ride's
- * song; a play press restamps the state fresh, and the follower
- * picks it up from there.
+ * It never publishes, so following cannot steal the DJ seat.
+ * The DJ's phone is followed too: after an app restart the DJ's
+ * player is just as empty as anyone's, and every play button in
+ * the app only flips the shared flag (the ride bar also tries a
+ * local resume, which has nothing to resume on an empty player),
+ * so this follower is the only actor that ever loads the track
+ * back, for the DJ included. One exception: if the DJ is
+ * currently playing a different track locally, that deliberate
+ * choice wins and the pack track is left alone. Stale state is
+ * left alone, so reopening the app hours later does not blast
+ * the last ride's song; a play press restamps the state fresh,
+ * and the follower picks it up from there.
  *
  * It also never initiates a MusicKit load: the shell's KitGate
  * runs the provider's one-time restore (and with it the load,
@@ -59,7 +65,7 @@ export default function PackPlaybackFollower() {
         const state = await fetchPlaybackState(sessionId);
         if (cancelled || runRef.current !== runId) return;
         if (!state?.current_item_id) return;
-        if (state.dj_user_id === userId) return;
+        const isDj = state.dj_user_id === userId;
         // The startup KitGate has already run the provider's
         // one-time restore, so this read is cached and never
         // triggers a kit load from here. Without a connected
@@ -82,6 +88,9 @@ export default function PackPlaybackFollower() {
         const snap = await appleMusicProvider.getSnapshot();
         if (cancelled || runRef.current !== runId) return;
         const mine = snap.trackKey === trow.provider_track_id;
+        // The DJ deliberately playing something else locally wins
+        // over restoring the pack track (see the header comment).
+        if (isDj && !mine && snap.isPlaying) return;
         if (!state.is_playing) {
           if (mine && snap.isPlaying) await appleMusicProvider.pause();
           return;
