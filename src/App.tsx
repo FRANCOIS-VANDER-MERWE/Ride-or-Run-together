@@ -71,7 +71,7 @@ function Shell() {
         )}
         {visited.has('plan') && (
           <View className={activeTab === 'plan' ? 'flex-1' : 'hidden'}>
-            <PlanScreen onNavigate={showTab} />
+            <PlanScreen onNavigate={showTab} isActive={activeTab === 'plan'} />
           </View>
         )}
         {visited.has('crew') && (

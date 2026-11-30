@@ -2,6 +2,7 @@
  * Routes, live location pings, and per-rider session metrics.
  * PostGIS geography columns are written and read as GeoJSON.
  */
+import type { TrackPoint } from './trackMath';
 import { requireSupabase } from './supabaseClient';
 import type {
   GeoJsonLineString,
@@ -359,4 +360,40 @@ export async function fetchSessionMetrics(
     throw new Error(`[Supabase] fetchSessionMetrics: ${error.message}`);
   }
   return data ?? [];
+}
+
+// Track math lives in ./trackMath (pure, unit-tested) and is
+// re-exported here so callers keep a single import site.
+export { summarizeTrack } from './trackMath';
+export type { TrackPoint, TrackSummary } from './trackMath';
+
+/**
+ * One rider's recorded track for a session, oldest first. The ride
+ * screen already writes these pings while location sharing is on
+ * (throttled to one per few seconds), so a recap can be computed from
+ * them even though nothing writes ride_metrics yet.
+ */
+export async function fetchSessionTrack(
+  sessionId: string,
+  userId: string
+): Promise<TrackPoint[]> {
+  const db = requireSupabase();
+  const { data, error } = await db
+    .from('location_pings')
+    .select('*')
+    .eq('session_id', sessionId)
+    .eq('user_id', userId)
+    .order('recorded_at', { ascending: true })
+    .limit(5000);
+  if (error) throw new Error(`[Supabase] fetchSessionTrack: ${error.message}`);
+  return (data ?? []).map((row) => {
+    const p = normalizePoint(row.location);
+    return {
+      lat: p.coordinates[1],
+      lng: p.coordinates[0],
+      altitudeM: row.altitude_m,
+      speedMps: row.speed_mps,
+      recordedAt: row.recorded_at,
+    };
+  });
 }
