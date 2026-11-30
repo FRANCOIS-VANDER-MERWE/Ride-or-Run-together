@@ -215,8 +215,6 @@ export default function PlanScreen({
   const [showPicker, setShowPicker] = useState(false);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [startDay, setStartDay] = useState<string | null>(null);
-  const [startTime, setStartTime] = useState<string | null>(null);
   const [visibility, setVisibility] = useState<SessionVisibility>('friends');
   const [maxRiders, setMaxRiders] = useState(20);
   const [noDrop, setNoDrop] = useState(true);
@@ -295,38 +293,6 @@ export default function PlanScreen({
     };
   }, [view.kind, myId, loadRoutes]);
 
-  const dayOptions = useMemo(() => {
-    const now = new Date();
-    const at = (addDays: number) => {
-      const d = new Date(now);
-      d.setDate(now.getDate() + addDays);
-      return d;
-    };
-    const daysToSaturday = (6 - now.getDay() + 7) % 7 || 7;
-    return [
-      { key: 'today', label: 'Today', date: at(0) },
-      { key: 'tomorrow', label: 'Tomorrow', date: at(1) },
-      {
-        key: 'saturday',
-        label: at(daysToSaturday).toLocaleDateString(undefined, {
-          weekday: 'short',
-        }),
-        date: at(daysToSaturday),
-      },
-    ];
-  }, []);
-  const timeOptions = ['07:00', '08:00', '09:00', '12:00', '17:00', '18:00'];
-
-  const scheduledStart = useMemo(() => {
-    if (!startDay || !startTime) return null;
-    const opt = dayOptions.find((d) => d.key === startDay);
-    if (!opt) return null;
-    const [hh, mm] = startTime.split(':').map(Number);
-    const d = new Date(opt.date);
-    d.setHours(hh, mm, 0, 0);
-    return d;
-  }, [startDay, startTime, dayOptions]);
-
   const openWizard = (route: RouteRow | null) => {
     setWizRoute(route);
     setStep(1);
@@ -342,8 +308,6 @@ export default function PlanScreen({
     setShowPicker(false);
     setTitle('');
     setDescription('');
-    setStartDay(null);
-    setStartTime(null);
     setVisibility('friends');
     setMaxRiders(20);
     setNoDrop(true);
@@ -413,7 +377,6 @@ export default function PlanScreen({
         maxParticipants: maxRiders,
         meetup: meetup ?? undefined,
         isNoDrop: noDrop,
-        scheduledStart: scheduledStart?.toISOString(),
       });
       let sent = 0;
       let failed = 0;
@@ -979,36 +942,6 @@ export default function PlanScreen({
           ? 'Route start (from your route)'
           : 'Not set — pick a route in step 1 to meet at its start'}
       </Text>
-      <Text className="font-mono text-[11px] tracking-[2px] text-accent">
-        STARTS
-      </Text>
-      <View className="flex-row flex-wrap gap-2">
-        {dayOptions.map((d) => (
-          <Chip
-            key={d.key}
-            label={d.label}
-            selected={startDay === d.key}
-            onPress={() => setStartDay(startDay === d.key ? null : d.key)}
-          />
-        ))}
-      </View>
-      <View className="flex-row flex-wrap gap-2">
-        {timeOptions.map((t) => (
-          <Chip
-            key={t}
-            label={t}
-            selected={startTime === t}
-            onPress={() => setStartTime(startTime === t ? null : t)}
-          />
-        ))}
-      </View>
-      <Text className="text-[12px] leading-5 text-muted">
-        {scheduledStart
-          ? `Starts ${scheduledStart.toLocaleDateString(undefined, { weekday: 'short' })} ${startTime}.`
-          : startDay || startTime
-            ? 'Pick both a day and a time, or clear both for no set start.'
-            : 'No set start — the ride begins when the host starts it.'}
-      </Text>
     </View>
   );
 
@@ -1140,12 +1073,6 @@ export default function PlanScreen({
           {[
             ['Session', title.trim() || 'Untitled'],
             ['Route', wizRoute ? `${wizRoute.name} · ${formatMi(wizRoute.distance_m)} mi` : 'No route'],
-            [
-              'Starts',
-              scheduledStart
-                ? `${scheduledStart.toLocaleDateString(undefined, { weekday: 'short' })} ${startTime}`
-                : 'When the host starts it',
-            ],
             ['Visibility', visibility],
             ['Max riders', `${maxRiders}`],
             ['No-drop', noDrop ? 'ON' : 'OFF'],
