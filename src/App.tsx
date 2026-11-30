@@ -24,6 +24,7 @@ import PlanScreen from './screens/PlanScreen';
 import CrewScreen from './screens/CrewScreen';
 import MusicScreen from './screens/MusicScreen';
 import ProfileScreen from './screens/ProfileScreen';
+import PackPlaybackFollower from './components/PackPlaybackFollower';
 import AppBoundary from './components/AppBoundary';
 import EnvSetupScreen from './components/EnvSetupScreen';
 import { missingRequiredEnv } from './config/env';
@@ -59,6 +60,7 @@ function Shell() {
   };
   return (
     <SafeAreaView className="flex-1 bg-ink">
+      <PackPlaybackFollower />
       <StatusBar style="light" />
       <View className="flex-row items-center justify-between border-b border-line px-5 py-3.5">
         <Text className="text-[17px] font-bold tracking-[3px] text-fog">

@@ -36,11 +36,18 @@ import {
   countPlaylistTracks,
   createPlaylist,
   fetchMyPlaylists,
+  fetchPlaybackState,
+  fetchSessionQueueWithTracks,
   publishNowPlaying,
   updatePlaybackState,
   type ProviderTrackInput,
 } from '../services/musicDataService';
 import { useActiveSession } from '../session/ActiveSessionContext';
+import {
+  subscribeToTableChanges,
+  supabase,
+} from '../services/supabaseClient';
+import { fetchProfile } from '../services/profilesService';
 import type { PlaylistRow } from '../services/database.types';
 import PlaylistDetailScreen from './PlaylistDetailScreen';
 import PlaylistCreateScreen from './PlaylistCreateScreen';
@@ -118,6 +125,12 @@ export default function MusicScreen({
   const { activeSession } = useActiveSession();
   const [packNote, setPackNote] = useState<string | null>(null);
   const lastPublishedRef = useRef<string | null>(null);
+  const [packNow, setPackNow] = useState<{
+    track: CanonicalTrack;
+    isPlaying: boolean;
+    djName: string | null;
+    resolvable: boolean;
+  } | null>(null);
   const [view, setView] = useState<MusicView>({ kind: 'home' });
   const [playlists, setPlaylists] = useState<PlaylistRow[]>([]);
   const [playlistCounts, setPlaylistCounts] = useState<Record<string, number>>(
@@ -413,6 +426,84 @@ export default function MusicScreen({
     playTrackRef.current = playTrack;
   });
 
+  // The pack's current track, for display when this phone has
+  // nothing loaded itself. Audio is not driven from here: the
+  // shell's PackPlaybackFollower makes this phone follow the shared
+  // state, and the card's play/pause below just flips that state,
+  // exactly like the ride screen's music bar.
+  useEffect(() => {
+    const sessionId = activeSession?.session_id;
+    if (!sessionId || !userId) {
+      setPackNow(null);
+      return;
+    }
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const state = await fetchPlaybackState(sessionId);
+        if (cancelled) return;
+        if (!state?.current_item_id) {
+          setPackNow(null);
+          return;
+        }
+        const entries = await fetchSessionQueueWithTracks(sessionId);
+        if (cancelled) return;
+        const entry = entries.find(
+          (e) => e.item.queue_item_id === state.current_item_id
+        );
+        const trow = entry?.track ?? null;
+        if (!trow) {
+          setPackNow(null);
+          return;
+        }
+        let djName: string | null = null;
+        if (state.dj_user_id && state.dj_user_id !== userId) {
+          const dj = await fetchProfile(state.dj_user_id).catch(() => null);
+          djName = dj?.username ?? null;
+        }
+        if (cancelled) return;
+        const resolvable =
+          trow.provider === 'apple_music' &&
+          !trow.provider_track_id.startsWith('isrc:') &&
+          !trow.provider_track_id.startsWith('manual-');
+        setPackNow({
+          track: {
+            isrc: '',
+            title: trow.title,
+            artist: trow.artist,
+            album: trow.album ?? undefined,
+            artworkUrl: trow.artwork_url ?? undefined,
+            durationMs: trow.duration_ms ?? 0,
+            bpm: null,
+            providerIds: resolvable ? { apple: trow.provider_track_id } : {},
+          },
+          isPlaying: state.is_playing,
+          djName,
+          resolvable,
+        });
+      } catch {
+        // Pack display is best effort; solo playback is unaffected.
+      }
+    };
+    void load();
+    const ch = subscribeToTableChanges('session_playback_state', {
+      sessionId,
+      onChange: () => void load(),
+    });
+    return () => {
+      cancelled = true;
+      if (ch && supabase) void supabase.removeChannel(ch);
+    };
+  }, [activeSession?.session_id, userId]);
+
+  const handlePackToggle = async () => {
+    const sessionId = activeSession?.session_id;
+    if (!sessionId || !packNow) return;
+    await updatePlaybackState(sessionId, {
+      is_playing: !packNow.isPlaying,
+    }).catch(() => {});
+  };
+
   // Snapshot polling while something is loaded: the position comes from
   // the player, not the track — CanonicalTrack has no timestamp.
   useEffect(() => {
@@ -568,7 +659,53 @@ export default function MusicScreen({
         <>
       <View className="rounded-2xl bg-panel border border-line p-5">
         <Text className="font-mono text-[12px] font-bold text-volt">CURRENTLY PLAYING</Text>
-        {!currTrack ? (
+        {!currTrack && packNow ? (
+          <View className="mt-3">
+            <View className="flex-row items-center gap-3">
+              {packNow.track.artworkUrl ? (
+                <Image
+                  source={{ uri: packNow.track.artworkUrl }}
+                  className="h-16 w-16 rounded-xl"
+                />
+              ) : (
+                <View className="h-16 w-16 items-center justify-center rounded-xl bg-panel2">
+                  <Text className="text-[24px] text-muted">♪</Text>
+                </View>
+              )}
+              <View className="flex-1">
+                <Text className="text-[16px] font-bold text-fog" numberOfLines={1}>
+                  {packNow.track.title}
+                </Text>
+                <Text className="mt-0.5 text-[14px] text-muted" numberOfLines={1}>
+                  {packNow.track.artist}
+                </Text>
+                <Text className="mt-0.5 font-mono text-[10px] tracking-[1px] text-accent">
+                  PACK{packNow.djName ? ` · DJ @${packNow.djName}` : ''}
+                  {packNow.isPlaying ? '' : ' · PAUSED'}
+                </Text>
+              </View>
+              {packNow.resolvable ? (
+                <Pressable
+                  onPress={() => void handlePackToggle()}
+                  className="h-12 w-12 items-center justify-center rounded-full bg-volt"
+                  accessibilityLabel={packNow.isPlaying ? 'Pause' : 'Play'}
+                >
+                  {packNow.isPlaying ? (
+                    <Pause size={22} color="#0A0C10" />
+                  ) : (
+                    <Play size={22} color="#0A0C10" />
+                  )}
+                </Pressable>
+              ) : null}
+            </View>
+            {!packNow.resolvable ? (
+              <Text className="mt-2 text-[12px] leading-5 text-muted">
+                This track was added by hand, so this phone cannot play it. It
+                plays on the phone that queued it.
+              </Text>
+            ) : null}
+          </View>
+        ) : !currTrack ? (
           <View className="h-16 items-center justify-center">
             <Text className="text-muted">No music currently playing, pick a song to start</Text>
           </View>
