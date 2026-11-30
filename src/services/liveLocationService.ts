@@ -47,6 +47,7 @@ export interface LocationSharingHandle {
 }
 
 const DB_INSERT_INTERVAL_MS = 5000;
+const HEARTBEAT_MS = 10000;
 
 interface ChannelEntry {
   channel: RealtimeChannel;
@@ -139,6 +140,7 @@ export async function startLocationSharing(
     const hasOwner = () => [...owners].some(o => o.isCurrent());
     const report = (reason: string) => { for (const o of owners) if (o.isCurrent()) o.onError?.(reason); };
     let watcher: Location.LocationSubscription | null = null;
+    let heartbeat: ReturnType<typeof setInterval> | null = null;
     let entry: ChannelEntry | null = null;
     let stopped = false;
     const created: Publisher = {
@@ -148,6 +150,7 @@ export async function startLocationSharing(
         if (stopped) return;
         stopped = true;
         watcher?.remove();
+        if (heartbeat) clearInterval(heartbeat);
         if (entry) { --entry.publishers; void releaseLocationChannel(sessionId); }
         if (publishers.get(key) === created) publishers.delete(key);
       },
@@ -166,21 +169,20 @@ export async function startLocationSharing(
         ++entry.publishers;
         let lastInsertAt = 0;
         let insertErrorReported = false;
-        // Web gets Balanced: desktop Safari accepts a
-        // high-accuracy watch but never delivers a fix to it, which
-        // silently killed publishing for Safari riders (verified in
-        // live Supabase logs Nov 29, 2026: Chrome riders published,
-        // Safari riders never attempted once). The ride screen's own
-        // stats watch has always used Balanced and works there.
-        watcher = await Location.watchPositionAsync({ accuracy: Platform.OS === 'web' ? Location.Accuracy.Balanced : Location.Accuracy.High, timeInterval: 1000, distanceInterval: 3 }, loc => {
+        let lastLoc: Location.LocationObject | null = null;
+        let lastSentAt = 0;
+
+        const publish = (loc: Location.LocationObject) => {
           if (stopped || !hasOwner() || !entry) return;
+          const now = Date.now();
+          lastLoc = loc;
+          lastSentAt = now;
           const fix: LiveFix = {
             userId, lat: loc.coords.latitude, lng: loc.coords.longitude,
             speedMps: loc.coords.speed ?? null, headingDeg: loc.coords.heading ?? null,
-            recordedAt: new Date(loc.timestamp).toISOString(),
+            recordedAt: new Date(now).toISOString(),
           };
           if (entry.ready) void entry.channel.send({ type: 'broadcast', event: 'location', payload: fix }).catch(() => {});
-          const now = Date.now();
           if (now - lastInsertAt >= DB_INSERT_INTERVAL_MS) {
             lastInsertAt = now;
             void insertLocationPing(sessionId, userId, {
@@ -193,8 +195,18 @@ export async function startLocationSharing(
               }
             });
           }
-        });
+        };
+
+        watcher = await Location.watchPositionAsync({ accuracy: Platform.OS === 'web' ? Location.Accuracy.Balanced : Location.Accuracy.High, timeInterval: 1000, distanceInterval: 3 }, publish);
         if (!hasOwner()) { created.stop(); return false; }
+     
+        void Promise.resolve()
+          .then(() => Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }))
+          .then(loc => { if (!lastLoc) publish(loc); })
+          .catch(() => {});
+        heartbeat = setInterval(() => {
+          if (lastLoc && Date.now() - lastSentAt >= HEARTBEAT_MS) publish(lastLoc);
+        }, HEARTBEAT_MS / 2);
         return true;
       } catch (err) {
         report(err instanceof Error ? err.message : 'Location setup failed.');
