@@ -50,6 +50,13 @@ import {
   supabase,
 } from '../services/supabaseClient';
 import { appleMusicProvider } from '../music/providers/AppleMusicProvider';
+import {
+  clearPackAutoplayBlocked,
+  isPackAutoplayBlocked,
+  isPackPlaybackFresh,
+  resolvablePackTrack,
+  subscribePackAutoplayBlocked,
+} from './PackPlaybackFollower';
 import type { SessionPlaybackStateRow } from '../services/database.types';
 export type ShellTab = 'ride' | 'pack' | 'music';
 
@@ -136,6 +143,34 @@ export default function ComplicationsView({
   const [playback, setPlayback] =
     useState<SessionPlaybackStateRow | null>(null);
   const [nowPlaying, setNowPlaying] = useState<QueueEntry | null>(null);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(() =>
+    isPackAutoplayBlocked(sessionId)
+  );
+  const [localPlaying, setLocalPlaying] = useState(false);
+
+  useEffect(() => {
+    setAutoplayBlocked(isPackAutoplayBlocked(sessionId));
+    return subscribePackAutoplayBlocked(() => {
+      setAutoplayBlocked(isPackAutoplayBlocked(sessionId));
+    });
+  }, [sessionId]);
+
+  useEffect(() => {
+    let live = true;
+    void appleMusicProvider
+      .getSnapshot()
+      .then((snap) => {
+        if (live) setLocalPlaying(Boolean(snap?.isPlaying));
+      })
+      .catch(() => {});
+    const unsub = appleMusicProvider.onStateChange?.((snap) => {
+      if (live) setLocalPlaying(Boolean(snap?.isPlaying));
+    });
+    return () => {
+      live = false;
+      unsub?.();
+    };
+  }, []);
 
   const lastPosRef = useRef<LatLng | null>(null);
   // --- session data: names, route, playback ---
@@ -576,21 +611,49 @@ export default function ComplicationsView({
   const mapCenter: LatLng | null =
     center ?? myPos ?? riders[0]?.fix ?? routeLine[0] ?? null;
 
+  const effectivePlaying =
+    Boolean(playback?.is_playing) &&
+    !autoplayBlocked &&
+    (isPackPlaybackFresh(playback?.position_updated_at) || localPlaying);
+
   const handleToggleMusic = async () => {
     if (!sessionId) return;
-    const next = !(playback?.is_playing ?? false);
-    try {
-      await runSessionAudio(() => activity.live && activityRef.current === activityKey, async () => {
-        if (next) await appleMusicProvider.resume();
-        else await appleMusicProvider.pause();
-      });
-    } catch {
+    const next = !effectivePlaying;
+    const packTrack = resolvablePackTrack(nowPlaying?.track);
+    const packTrackId = packTrack?.providerIds.apple ?? null;
+    if (next) clearPackAutoplayBlocked(sessionId);
+    const audioWork = runSessionAudio(
+      () => activity.live && activityRef.current === activityKey,
+      async () => {
+        if (!next) {
+          await appleMusicProvider.pause();
+          return;
+        }
+        const snap = await appleMusicProvider.getSnapshot();
+        const loaded = Boolean(snap && snap.kind !== null && snap.trackKey);
+        const mine = Boolean(
+          loaded && packTrackId && snap!.trackKey === packTrackId
+        );
+        if (mine && snap?.isPlaying) return;
+        if (mine) {
+          await appleMusicProvider.resume();
+          return;
+        }
+        if (packTrack) {
+          const auth = await appleMusicProvider.getAuthState();
+          if (auth?.isConnected) {
+            await appleMusicProvider.playTrack(packTrack, 0);
+          }
+        }
+      }
+    ).catch(() => {
       // This phone may not be the one playing; the shared flag below
       // is what the playing phone follows.
-    }
+    });
     if (!activity.live || activityRef.current !== activityKey) return;
     await updatePlaybackState(sessionId, { is_playing: next }).catch(() => {});
     void refreshPlayback();
+    await audioWork;
   };
 
   if (!activeSession) {
@@ -830,7 +893,7 @@ export default function ComplicationsView({
           }}
           disabled={!nowPlaying}
         >
-          {playback?.is_playing ? (
+          {effectivePlaying ? (
             <Pause size={20} color="#0A0C10" />
           ) : (
             <Play size={20} color="#0A0C10" />

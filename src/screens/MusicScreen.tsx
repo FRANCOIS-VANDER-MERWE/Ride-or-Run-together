@@ -26,6 +26,13 @@ import { ListPlus, Pause, Play, Search, SkipBack, SkipForward, X } from 'lucide-
 import { appleMusicProvider } from '../music/providers/AppleMusicProvider';
 import { runSessionAudio } from '../music/sessionAudio';
 import {
+  clearPackAutoplayBlocked,
+  isPackAutoplayBlocked,
+  isPackPlaybackFresh,
+  resolvablePackTrack,
+  subscribePackAutoplayBlocked,
+} from '../components/PackPlaybackFollower';
+import {
   CanonicalTrack,
   PlaybackKind,
   PlaybackSnapshot,
@@ -128,9 +135,13 @@ export default function MusicScreen({
   const [packNow, setPackNow] = useState<{
     track: CanonicalTrack;
     isPlaying: boolean;
+    isFresh: boolean;
     djName: string | null;
     resolvable: boolean;
   } | null>(null);
+  const [packAutoplayBlocked, setPackAutoplayBlocked] = useState(() =>
+    isPackAutoplayBlocked(activeSession?.session_id)
+  );
   const [view, setView] = useState<MusicView>({ kind: 'home' });
   const [playlists, setPlaylists] = useState<PlaylistRow[]>([]);
   const [playlistCounts, setPlaylistCounts] = useState<Record<string, number>>(
@@ -462,12 +473,18 @@ export default function MusicScreen({
           djName = dj?.username ?? null;
         }
         if (cancelled) return;
-        const resolvable =
-          trow.provider === 'apple_music' &&
-          !trow.provider_track_id.startsWith('isrc:') &&
-          !trow.provider_track_id.startsWith('manual-');
+        const resolved = resolvablePackTrack(trow);
+        const snap = await appleMusicProvider.getSnapshot().catch(() => null);
+        if (cancelled) return;
+        const localPlayingSame = Boolean(
+          snap &&
+            snap.kind !== null &&
+            snap.isPlaying &&
+            resolved?.providerIds.apple &&
+            snap.trackKey === resolved.providerIds.apple
+        );
         setPackNow({
-          track: {
+          track: resolved ?? {
             isrc: '',
             title: trow.title,
             artist: trow.artist,
@@ -475,11 +492,13 @@ export default function MusicScreen({
             artworkUrl: trow.artwork_url ?? undefined,
             durationMs: trow.duration_ms ?? 0,
             bpm: null,
-            providerIds: resolvable ? { apple: trow.provider_track_id } : {},
+            providerIds: {},
           },
           isPlaying: state.is_playing,
+          isFresh:
+            isPackPlaybackFresh(state.position_updated_at) || localPlayingSame,
           djName,
-          resolvable,
+          resolvable: Boolean(resolved),
         });
       } catch {
         // Pack display is best effort; solo playback is unaffected.
@@ -496,12 +515,54 @@ export default function MusicScreen({
     };
   }, [activeSession?.session_id, userId]);
 
+  useEffect(() => {
+    const sid = activeSession?.session_id;
+    setPackAutoplayBlocked(isPackAutoplayBlocked(sid));
+    return subscribePackAutoplayBlocked(() => {
+      setPackAutoplayBlocked(isPackAutoplayBlocked(sid));
+    });
+  }, [activeSession?.session_id]);
+
+  const packEffectivePlaying =
+    Boolean(packNow?.isPlaying) &&
+    Boolean(packNow?.isFresh) &&
+    !packAutoplayBlocked;
+
   const handlePackToggle = async () => {
     const sessionId = activeSession?.session_id;
     if (!sessionId || !packNow) return;
+    const next = !packEffectivePlaying;
+    const packTrackId = packNow.track.providerIds.apple ?? null;
+    if (next) clearPackAutoplayBlocked(sessionId);
+    const audioWork = runSessionAudio(
+      () => mountedRef.current,
+      async () => {
+        const snap = await appleMusicProvider.getSnapshot();
+        const loaded = Boolean(snap && snap.kind !== null && snap.trackKey);
+        const mine = Boolean(
+          loaded && packTrackId && snap!.trackKey === packTrackId
+        );
+        if (!next) {
+          if (mine && snap?.isPlaying) await appleMusicProvider.pause();
+          return;
+        }
+        if (mine && snap?.isPlaying) return;
+        if (mine) {
+          await appleMusicProvider.resume();
+          return;
+        }
+        if (packNow.resolvable) {
+          const auth = await appleMusicProvider.getAuthState();
+          if (auth?.isConnected) {
+            await appleMusicProvider.playTrack(packNow.track, 0);
+          }
+        }
+      }
+    ).catch(() => {});
     await updatePlaybackState(sessionId, {
-      is_playing: !packNow.isPlaying,
+      is_playing: next,
     }).catch(() => {});
+    await audioWork;
   };
 
   // Snapshot polling while something is loaded: the position comes from
@@ -681,16 +742,16 @@ export default function MusicScreen({
                 </Text>
                 <Text className="mt-0.5 font-mono text-[10px] tracking-[1px] text-accent">
                   PACK{packNow.djName ? ` · DJ @${packNow.djName}` : ''}
-                  {packNow.isPlaying ? '' : ' · PAUSED'}
+                  {packEffectivePlaying ? '' : ' · PAUSED'}
                 </Text>
               </View>
               {packNow.resolvable ? (
                 <Pressable
                   onPress={() => void handlePackToggle()}
                   className="h-12 w-12 items-center justify-center rounded-full bg-volt"
-                  accessibilityLabel={packNow.isPlaying ? 'Pause' : 'Play'}
+                  accessibilityLabel={packEffectivePlaying ? 'Pause' : 'Play'}
                 >
-                  {packNow.isPlaying ? (
+                  {packEffectivePlaying ? (
                     <Pause size={22} color="#0A0C10" />
                   ) : (
                     <Play size={22} color="#0A0C10" />
