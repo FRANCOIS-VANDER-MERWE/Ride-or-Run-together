@@ -515,7 +515,7 @@ export default function PlanScreen({
 
       {!routesError && routes.length === 0 && !routesLoading ? (
         <View className="gap-2 rounded-2xl border border-line bg-panel p-5">
-          <Text className="font-mono text-[11px] tracking-[2px] text-accent">
+          <Text className="font-mono text-[11px] tracking-[2px] text-volt">
             NO SAVED ROUTES YET
           </Text>
           <Text className="text-[22px] font-bold leading-7 text-fog">
