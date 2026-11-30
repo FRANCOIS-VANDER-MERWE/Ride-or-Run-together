@@ -307,7 +307,6 @@ export default function PlanScreen({
   const [routes, setRoutes] = useState<RouteRow[]>([]);
   const [routesLoading, setRoutesLoading] = useState(false);
   const [routesError, setRoutesError] = useState<string | null>(null);
-  const [note, setNote] = useState<string | null>(null);
 
   const [detailRoute, setDetailRoute] = useState<RouteRow | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -546,11 +545,6 @@ export default function PlanScreen({
           </Text>
         </View>
       )}
-      {note && (
-        <Text className="rounded-xl border border-line bg-panel px-3 py-2 text-[13px] text-accent">
-          {note}
-        </Text>
-      )}
       {routesError && (
         <View className="gap-2 rounded-2xl border border-line bg-panel p-4">
           <Text className="text-[14px] font-bold text-danger">
@@ -616,7 +610,6 @@ export default function PlanScreen({
       <LimeButton
         label="+ Plan a New Route"
         onPress={() => {
-          setNote(null);
           setView({ kind: 'plannerNew' });
         }}
       />
@@ -737,7 +730,6 @@ export default function PlanScreen({
                         await renameRoute(r.route_id, renameText.trim());
                         setDetailRoute({ ...r, name: renameText.trim() });
                         setRenaming(false);
-                        setNote(`Renamed to ${renameText.trim()}.`);
                       } catch (err) {
                         setDetailActionError(
                           err instanceof Error
@@ -803,7 +795,6 @@ export default function PlanScreen({
                       setDetailActionError(null);
                       try {
                         await deleteRoute(r.route_id);
-                        setNote(`Deleted ${r.name}.`);
                         setView({ kind: 'home' });
                       } catch (err) {
                         setDetailActionError(
@@ -842,7 +833,6 @@ export default function PlanScreen({
         onCancel={() => setView({ kind: 'home' })}
         onSave={async (planned) => {
           const saved = await savePlannedRoute(planned);
-          setNote(`Saved ${saved.name}.`);
           setView({ kind: 'home' });
         }}
         onSaveAndCreateSession={async (planned) => {
@@ -881,7 +871,6 @@ export default function PlanScreen({
               estDurationS: planned.estDurationS,
               isLoop: planned.isLoop,
             });
-            setNote(`Saved changes to ${updated.name}.`);
             setView({ kind: 'detail', routeId: route.route_id });
           }}
         />
